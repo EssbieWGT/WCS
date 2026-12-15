@@ -38,6 +38,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from email_safety import restricted_url
 
 CLIENT = "tricare"
 RELEVANCE = "substantive reporting, beneficiary experiences or official announcements about TRICARE, the Defense Health Agency or the Military Health System"
@@ -121,6 +122,10 @@ def clean(value):
 def url_key(value):
     """Strip only known tracking parameters; retain meaningful query parameters."""
     try:
+        original = str(value or '').strip()
+        raw = urlsplit(original)
+        if raw.scheme.lower() in {'http', 'https'} and raw.netloc and restricted_url(original):
+            return original  # Opaque tracking tokens and clip-specific record fragments.
         parts = urlsplit(clean(value))
         if parts.scheme.lower() not in {"http", "https"} or not parts.netloc:
             return ""

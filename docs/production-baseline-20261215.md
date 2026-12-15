@@ -32,6 +32,8 @@ copies cannot replace newer editorial selections after deployment. Raw collected
 `/uploads/*.csv` still comes from the normal recent export. Existing selection,
 Links, Cards, and morning draft workflows remain in place. No email is sent by
 deployment verification.
+The morning draft's URL identity helper also retains opaque tracking tokens and
+clip fragments rather than normalizing them as publisher URLs.
 
 ## Restore points
 
@@ -129,6 +131,10 @@ Current logs remain at `C:\Scripts\pipenv_scripts_log.txt` and
 rotation additionally retains the old logs under
 `criticalmention-local/production/run-logs/` for this observation period. They are
 not automatically deleted by the existing two-log rotation.
+Automatic Git maintenance is paused in this checkout during observation because
+it contains approximately 81 GiB of loose historical objects. The prior local Git
+config is retained as `git-config-before` in the deployment backup. No history is
+deleted or repacked as part of deployment.
 
 Gmail inventory/raw MIME/source observations and duplicate identities:
 `criticalmention-local/production/gmail/ingestion.sqlite` and `raw/*.eml`.
