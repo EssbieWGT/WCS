@@ -11,11 +11,11 @@ from dotenv import load_dotenv  # Load environment variables from .env file
 
 
 app = Flask(__name__)
-TEMP_UPLOAD_FOLDER = 'uploads'
+TEMP_UPLOAD_FOLDER = os.getenv('WCS_UPLOAD_FOLDER', 'uploads')
 os.makedirs(TEMP_UPLOAD_FOLDER, exist_ok=True)
 app.config['TEMP_UPLOAD_FOLDER'] = TEMP_UPLOAD_FOLDER
 
-PERSISTENT_UPLOAD_FOLDER = "/var/uploads"
+PERSISTENT_UPLOAD_FOLDER = os.getenv('WCS_PERSISTENT_UPLOAD_FOLDER', "/var/uploads")
 os.makedirs(PERSISTENT_UPLOAD_FOLDER, exist_ok=True)
 app.config['PERSISTENT_UPLOAD_FOLDER'] = PERSISTENT_UPLOAD_FOLDER
 
@@ -167,7 +167,7 @@ def view_file(filename):
 #to create a way to access the stored files
 @app.route('/files/<path:filename>')
 def serve_file(filename):
-    return send_from_directory('/var/uploads', filename)
+    return send_from_directory(app.config['PERSISTENT_UPLOAD_FOLDER'], filename)
 
 @app.route('/logout')
 def logout():

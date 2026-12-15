@@ -141,6 +141,19 @@ At preparation time, the Cloud Desktop client JSON was still awaited; no real em
 had been retrieved or classified. Two new mocked authorization tests passed alongside
 the 18 existing ingestion tests. Real OAuth validation is a separate pending check.
 
+The Desktop client has since been supplied and validated as an installed-app client.
+The initial agent-launched authorization expired without a callback; no Gmail token
+was saved. If no browser opens from the agent session, run
+`powershell -ExecutionPolicy Bypass -File .\tools\gmail_dev.ps1 authorize`
+from your VS Code terminal. Use the fresh link it prints, not an expired link from
+chat. Complete consent within five minutes. Report the exact Google error text if
+consent fails; do not paste a token or the callback URL containing its code.
+
+For isolated UI checks, `app.py` accepts optional `WCS_UPLOAD_FOLDER` and
+`WCS_PERSISTENT_UPLOAD_FOLDER` paths. Defaults preserve current deployment locations.
+The selection/upload and Links/Cards routes were exercised against private test
+files. Real Critical Mention interface validation still requires authorized mail.
+
 Follow [Google's Gmail Python quickstart](https://developers.google.com/workspace/gmail/api/quickstart/python)
 for the Cloud console flow, adapting the audience for this consumer Gmail account:
 
