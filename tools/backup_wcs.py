@@ -29,7 +29,7 @@ def main():
                 yield Path(directory) / name
     for source in files():
         relative = source.relative_to(ROOT)
-        if any(part in excluded for part in relative.parts) or not source.is_file() or source.suffix == '.tmp':
+        if any(part in excluded for part in relative.parts) or not source.is_file() or source.suffix in ('.tmp', '.lock'):
             continue
         destination = target / 'application' / relative
         destination.parent.mkdir(parents=True, exist_ok=True)

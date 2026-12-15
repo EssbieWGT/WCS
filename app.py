@@ -137,6 +137,9 @@ def upload_file(filename):
 
 @app.route('/uploads/<filename>')
 def uploads(filename):
+    # Editorial selections survive deployments in persistent storage.
+    if filename.lower().endswith('view.csv') and os.path.isfile(os.path.join(app.config['PERSISTENT_UPLOAD_FOLDER'], filename)):
+        return send_from_directory(app.config['PERSISTENT_UPLOAD_FOLDER'], filename)
     return send_from_directory(app.config['TEMP_UPLOAD_FOLDER'], filename)
 
 @app.route('/live_view/<filename>')

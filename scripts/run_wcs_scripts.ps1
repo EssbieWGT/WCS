@@ -5,6 +5,9 @@ param(
     [ValidateRange(1, 86400)][int]$RunTimeoutSeconds = 2700
 )
 
+$projectPath = "C:\Users\wesle\Desktop\Coding Projects\wcs"
+$runArchivePath = Join-Path $projectPath 'criticalmention-local\production\run-logs'
+
 function Rotate-RunLog {
     param([Parameter(Mandatory)][string]$Path)
 
@@ -13,6 +16,9 @@ function Rotate-RunLog {
     $extension = [System.IO.Path]::GetExtension($Path)
     $previousLog = Join-Path $directory "$stem.previous$extension"
     if (Test-Path -LiteralPath $Path) {
+        New-Item -ItemType Directory -Path $runArchivePath -Force | Out-Null
+        $archiveName = $stem + '.' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssfffZ') + $extension
+        Copy-Item -LiteralPath $Path -Destination (Join-Path $runArchivePath $archiveName) -ErrorAction Stop
         Copy-Item -LiteralPath $Path -Destination $previousLog -Force -ErrorAction Stop
     }
     # Match only archives created by the old launcher, leaving other logs alone.
@@ -54,8 +60,11 @@ if (-not (Get-Process "ollama" -ErrorAction SilentlyContinue)) {
 # --------------------
 
 # Set the working directory to the project folder
-$projectPath = "C:\Users\wesle\Desktop\Coding Projects\wcs"
 Set-Location $projectPath
+
+$productionConfig = Join-Path $projectPath '.local-secrets\tricare-production.json'
+if (-not (Test-Path -LiteralPath $productionConfig)) { throw 'Production TRICARE config is missing.' }
+$env:WCS_TRICARE_CONFIG = $productionConfig
 
 # Start SSH agent (if needed for Git operations)
 if (-not (Get-Process ssh-agent -ErrorAction SilentlyContinue)) {

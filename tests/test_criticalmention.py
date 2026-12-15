@@ -210,6 +210,28 @@ class IngestionTests(unittest.TestCase):
             updates._collect(queue, {'kind': 'criticalmention', 'config': {}})
         self.assertEqual(queue.state['items'], [])
 
+    def test_complete_google_collection_publishes_local_export_when_gmail_fails(self):
+        root = Path(self.temp.name)
+        for folder in ('masterdata', 'data', 'uploads', 'timestamps'):
+            (root / folder).mkdir(exist_ok=True)
+        item = dict(title='TRICARE benefits update', name='Google Alerts',
+                    link='https://publisher.example/benefits', url='https://publisher.example/benefits',
+                    date='2026-12-15T10:00:00-05:00', published='2026-12-15T10:00:00-05:00',
+                    text='Coverage guidance', description='Coverage guidance', firstEyes='2026-12-15T10:01:00')
+        def accept(rows, on_decision, **kwargs):
+            for row in rows:
+                on_decision(row, 'accepted')
+        with patch.object(cm, 'collect', side_effect=RuntimeError('Gmail unavailable')), \
+             patch.object(updates.gf, 'get_multi_feed', return_value=[item]), \
+             patch.object(updates.gf, 'filter_entries_by_link', side_effect=lambda rows: rows):
+            result = updates.run_update('gmail-failure-control', archive=str(root/'masterdata/tricare.csv'),
+                data=str(root/'data/tricare.csv'), uploads=str(root/'uploads/tricare.csv'),
+                timestamps=str(root/'timestamps/tricare.json'), classifier=accept,
+                sources=lambda: [dict(url='google-feed', mode='ready'), dict(kind='criticalmention', config={})])
+        self.assertEqual(result, 0)
+        saved = updates.gf.pd.read_csv(root/'masterdata/tricare.csv')
+        self.assertEqual(saved.url.tolist(), [item['url']])
+
     def test_optional_target_sentiment_is_strict_and_uses_transcript(self):
         import aiFunc as ai
         client = Mock()

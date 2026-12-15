@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit, quote
@@ -140,6 +141,12 @@ def execute(request):
             time.sleep(2 ** attempt)
 
 def gmail_service(cfg, authorize=False):
+    if cfg.get('gmail_library_dir'):
+        directory = private_path(cfg['gmail_library_dir'])
+        if not directory.is_dir():
+            raise RuntimeError('Configured private Gmail libraries are missing')
+        if str(directory) not in sys.path:
+            sys.path.insert(0, str(directory))
     from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request
     from google_auth_oauthlib.flow import InstalledAppFlow

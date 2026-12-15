@@ -30,6 +30,14 @@ class EditorialIsolationTests(unittest.TestCase):
             with client.get('/uploads/tricare.csv') as response:
                 self.assertEqual(response.data, csv)
             self.assertEqual(client.get('/live_view/tricare.csv').status_code, 200)
+            (uploads / 'tricareview.csv').write_bytes(b'older packaged selection')
+            (persistent / 'tricareview.csv').write_bytes(b'newer live selection')
+            with client.get('/uploads/tricareview.csv') as response:
+                self.assertEqual(response.data, b'newer live selection')
+            # Collected raw data continues to come from the current collection export.
+            (persistent / 'tricare.csv').write_bytes(b'unrelated persistent raw file')
+            with client.get('/uploads/tricare.csv') as response:
+                self.assertEqual(response.data, csv)
             response = client.post('/upload/tricare.csv', data={
                 'file': (io.BytesIO(csv), 'selected.csv')}, content_type='multipart/form-data')
             self.assertEqual(response.status_code, 302)
