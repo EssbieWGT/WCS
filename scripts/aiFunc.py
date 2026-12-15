@@ -574,7 +574,8 @@ def tricare_interest_filter(articles: List[Dict], **options) -> List[Dict]:
 def ai_sentiment_engine(
     items: List[Dict], 
     prompt_template: Callable[[str], str], 
-    model: str = "qwen3:8b"
+    model: str = "qwen3:8b",
+    strict: bool = False,
 ) -> List[int]:
     """
     Processes sentiment across a list of dictionaries.
@@ -605,7 +606,8 @@ def ai_sentiment_engine(
             )
             
             raw_output = response["response"].strip()
-            match = re.search(r"(-?1|0)", raw_output.replace('"', '').replace("'", ""))
+            match = (re.fullmatch(r"-1|0|1", raw_output) if strict else
+                     re.search(r"(-?1|0)", raw_output.replace('"', '').replace("'", "")))
             
             if match:
                 sentiments.append(int(match.group()))
@@ -647,4 +649,9 @@ def sentiment_prompt_tricare(text: str) -> str:
 
 def tricare_sentiment_analysis(articles: List[Dict]) -> List[Dict]:
     """Applies TRICARE-specific sentiment to a list of articles."""
+    from tricare_sources import config, target_sentiment_prompt
+    if config().get('target_sentiment', False):
+        items = [dict(row, description=(row.get('text') or row.get('description') or '')[:12000])
+                 for row in articles]
+        return ai_sentiment_engine(items, target_sentiment_prompt, strict=True)
     return ai_sentiment_engine(articles, sentiment_prompt_tricare)

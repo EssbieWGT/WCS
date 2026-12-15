@@ -57,7 +57,17 @@ def flush_file(path):
 
 def _collect(queue, source, *, always_accept=None):
     kind = source.get("kind", "feed")
-    if kind == "states_csv":
+    if kind == "criticalmention":
+        # An optional source failure must never stop the Google Alerts pipeline.
+        import logging
+        try:
+            from criticalmention import collect
+            rows = collect(source["config"])
+        except Exception:
+            logging.exception("Critical Mention collection failed; saved mail will be retried")
+            return
+        mode = "ready"
+    elif kind == "states_csv":
         rows = gf.pd.read_csv(source["url"]).fillna("").to_dict("records")
         for row in rows:
             row["link"] = row["url"]
@@ -104,8 +114,24 @@ def _collect(queue, source, *, always_accept=None):
                 link for link in rejected["link"].dropna()
                 if not (always_accept and always_accept({"link": link}))
             )
+    if source.get("provenance"):
+        from tricare_sources import record_sources
+        try:
+            rows = record_sources(rows, source, outputs["archive"], queue)
+        except Exception:
+            if kind != "criticalmention":
+                raise
+            import logging
+            logging.exception("Critical Mention metadata failed; saved mentions will be retried")
+            return
+    import logging
+    collected = len(rows)
     rows = [row for row in rows if row.get("link") not in queue.known_urls]
+    before = len(queue.state["items"])
     queue.add(rows, mode)
+    added = len(queue.state["items"]) - before
+    logging.info("Source %s: mentions=%d queued=%d duplicates_or_cached=%d",
+                 source.get("url", kind), collected, added, collected - added)
 
 
 def _articles(queue):

@@ -2,15 +2,16 @@
 
 import sys
 import aiFunc as ai
+from tricare_sources import sources, classifier, work_path
 from resumable_updates import run_update, feed_sources
 
 
 if __name__ == "__main__":
     sys.exit(run_update(
-        "tricare", archive="./masterdata/tricare.csv", data="./data/tricare.csv",
-        uploads="./uploads/tricare.csv", timestamps="./timestamps/tricareTS.json",
-        rejects="./masterdata/TricareNo.csv", classifier=ai.tricare_interest_filter,
+        "tricare", archive=work_path("masterdata/tricare.csv"), data=work_path("data/tricare.csv"),
+        uploads=work_path("uploads/tricare.csv"), timestamps=work_path("timestamps/tricareTS.json"),
+        rejects=work_path("masterdata/TricareNo.csv"), classifier=classifier,
         always_accept=ai.tricare_always_accept,
-        sources=lambda: [{"url": "https://www.google.com/alerts/feeds/07456959579114045064/2802828745890061489"}],
+        sources=sources,
         days=3, sentiment=True, companies=None,
     ))

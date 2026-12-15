@@ -1,5 +1,9 @@
 Data updates at the 59 of each hour. 
 
+Opt-in TRICARE/DHA/MHS and Gmail development setup, verified file backup, rollback,
+pending real-mail validation and approval-gated enablement:
+[TRICARE expansion guide](docs/tricare-expansion.md).
+
 The local batch launcher is `scripts/run_wcs_scripts.ps1`; its installed copy
 lives in `C:\Scripts\run_wcs_scripts.ps1`. Keep that copy in sync after launcher
 changes. Run individual scripts with the project Pipenv environment.
