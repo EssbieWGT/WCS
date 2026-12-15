@@ -1,5 +1,9 @@
 Data updates at the 59 of each hour. 
 
+Production baseline `2026.12.15-stable`: see the
+[production paths, backups, rollback and diagnostics runbook](docs/production-baseline-20261215.md).
+The enabled hourly task currently starts at approximately `:56` Eastern.
+
 Opt-in TRICARE/DHA/MHS and Gmail development setup, verified file backup, rollback,
 pending real-mail validation and approval-gated enablement:
 [TRICARE expansion guide](docs/tricare-expansion.md).

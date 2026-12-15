@@ -1,5 +1,9 @@
 # TRICARE expansion — development handoff, December 15, 2026
 
+**Historical development handoff:** the initial status below is retained for the
+rollback record. Production activation is documented in the
+[stable production runbook](production-baseline-20261215.md).
+
 This is an opt-in development implementation. Production collection is not enabled.
 All existing feeds, CSV columns, templates, UI, report selection and other client
 collectors remain compatible. **Gmail authorization and the real Critical Mention
