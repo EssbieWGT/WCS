@@ -101,7 +101,7 @@ def ai_filter_engine(
     prompt_template: Callable[[str, str, str, str], str],
     model: str = "qwen3:8b",
     reject_path: str = "./masterdata/rejected.csv",
-    *, on_decision=None, should_stop=None, always_accept=None,
+    *, on_decision=None, should_stop=None, always_accept=None, response_parser=None,
 ) -> List[Dict]:
     """
     Core execution engine for AI filtering.
@@ -253,6 +253,8 @@ def ai_filter_engine(
             )
 
             answer_raw = response.get("response", "").strip()
+            if response_parser is not None:
+                answer_raw = response_parser(article, answer_raw)
             answer = answer_raw.lower()
 
             # Normalize common model variants
@@ -304,6 +306,14 @@ def ai_filter_engine(
             # UNEXPECTED MODEL RESPONSE
             # -------------------------------------------------
 
+            elif response_parser is not None and answer == 'exclude':
+                # The opt-in caller persists these exclusions in its versioned audit.
+                # Keep them out of legacy relevance caches so disabling the policy rolls back cleanly.
+                outcome = 'rejected'
+                rejected_count += 1
+            elif response_parser is not None and answer == 'defer':
+                failed_count += 1
+                logging.info('Uncertain screening response retained for further review: %s', title[:80])
             else:
 
                 outcome = "rejected"

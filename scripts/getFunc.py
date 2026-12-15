@@ -16,6 +16,7 @@ import csv
 import time
 from process_limits import run_worker
 from safe_files import atomic_text_file, write_csv_atomic
+from email_safety import restricted_url, passive_row, local_article, guarded_get
 
 FEED_DEADLINE_SECONDS = 30
 
@@ -72,10 +73,15 @@ def clean_google_news_url(link: str) -> str:
 
     link = link.strip()
 
+    if restricted_url(link):
+        return link  # Never unwrap or normalize opaque tracking tokens.
+
     # Repeatedly unwrap if Google (or another feed) nests ?url=
     # Example:
     # https://news.google.com/rss/articles/...?...&url=https://example.com/story?id=1&ct=...
     for _ in range(3):
+        if restricted_url(link):
+            return link
         parsed = urlparse(link)
         query = parse_qs(parsed.query)
 
@@ -345,6 +351,7 @@ def get_multi_feed(df):
                 "link": link,
                 "date": entry.get("date", ""),
                 "summary": clean_and_convert_to_utf8(entry["summary"]) if "summary" in entry else "",
+                "outlet": (entry.get("source") or {}).get("title", ""),
             }
             entries.append(processed_entry)
 
@@ -400,6 +407,8 @@ def get_single_feed(i):
 #get the link preview, and if not available, just use the original content from the RSS entry. 
 #this might be made moot if you just skip ahead to a newsPaper pull 
 def get_link_preview(i):
+    if passive_row(i) or restricted_url(i.get('link', '')):
+        return local_article(i)
     url = i['link']
     feed_id = i.get("id", "")
     feed_name = i.get("name","")
@@ -409,7 +418,7 @@ def get_link_preview(i):
         "User-Agent": mobile_user_agent,
     }
     try:
-        response = requests.get(url, headers=headers, timeout=15) # Added timeout to avoid long waits.
+        response = guarded_get(url, headers=headers, timeout=15)
         response.raise_for_status()  # Raise HTTPError for bad responses (4xx or 5xx)
         soup = BeautifulSoup(response.content, "html.parser")
         title = soup.find("meta", property="og:title") or soup.find("title")

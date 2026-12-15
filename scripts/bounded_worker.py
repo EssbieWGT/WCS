@@ -4,14 +4,14 @@ from contextlib import redirect_stdout
 import json
 import sys
 from process_limits import atomic_json_write
+from email_safety import passive_row, local_article, guarded_get
 
 
 def fetch_feed(url):
     import feedparser
-    import requests
 
     # Socket timeouts complement the parent's absolute elapsed-time deadline.
-    with requests.get(
+    with guarded_get(
         url, timeout=(10, 15), stream=True,
         headers={"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER},
     ) as response:
@@ -33,6 +33,9 @@ def fetch_feed(url):
 
 def fetch_article(row, checkpoint_path):
     import newsFunc as news
+
+    if passive_row(row):
+        return {'article': local_article(row), 'bytes': 0, 'captured': 0}
 
     def checkpoint(article):
         atomic_json_write(checkpoint_path, {

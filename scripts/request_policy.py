@@ -9,6 +9,7 @@ import time
 from urllib.parse import urlparse
 
 from safe_files import atomic_text_file
+from email_safety import restricted_url
 
 STATE_PATH = Path(__file__).resolve().parents[1] / "development" / "article_request_state.json"
 MIN_HOST_INTERVAL_SECONDS = 0.5
@@ -39,6 +40,8 @@ def save_state(state):
 
 
 def skip_reason(url):
+    if restricted_url(url):
+        return 'passive email policy; tracking and vendor infrastructure are never fetched'
     host = hostname(url)
     if any(host == site or host.endswith("." + site) for site in FEED_ONLY_HOSTS):
         return "feed-only host; keeping original feed content"

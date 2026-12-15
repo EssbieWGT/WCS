@@ -21,6 +21,8 @@ import tempfile
 import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit, quote
 
+from email_safety import restricted_url
+
 from update_queue import update_lock, UpdateBusy, BUSY_EXIT
 
 SCOPE = 'https://www.googleapis.com/auth/gmail.readonly'
@@ -65,6 +67,8 @@ def canonical_url(url):
     p = urlsplit(url.strip())
     if p.scheme.lower() not in ('http', 'https') or not p.hostname or p.username or p.password:
         raise ValueError('Expected a public http(s) media URL')
+    if restricted_url(url):
+        return url  # Tracking tokens, query order and fragments are opaque.
     query = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True)
              if not k.lower().startswith('utm_') and k.lower() not in ('fbclid', 'gclid')]
     fragment = p.fragment if p.fragment.startswith('wcs-cm-record=') else ''
@@ -87,6 +91,8 @@ class Store:
               canonical TEXT NOT NULL, source TEXT NOT NULL, payload TEXT NOT NULL,
               PRIMARY KEY(canonical, source, payload));
             CREATE TABLE IF NOT EXISTS identities (key TEXT PRIMARY KEY, canonical TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS url_aliases (
+              original TEXT PRIMARY KEY, resolved TEXT NOT NULL, evidence TEXT NOT NULL);
         ''')
     def __enter__(self):
         return self
@@ -200,6 +206,9 @@ def capture(service, store):
 
 def parse_mail(raw, profile, message_id):
     """Layout-driven adapter. No selectors ship enabled without real samples."""
+    if profile.get('format') == 'onclusive-as-it-happens-v1':
+        from criticalmention_parser import parse_onclusive
+        return parse_onclusive(raw, message_id)
     from bs4 import BeautifulSoup
     mail = BytesParser(policy=policy.default).parsebytes(raw)
     body = mail.get_body(preferencelist=('html',))
@@ -224,19 +233,44 @@ def parse_mail(raw, profile, message_id):
         published = parse(fields['published'])
         if published.tzinfo is None:
             raise ValueError('Publication time needs an explicit timezone in the parser profile')
-        url = canonical_url(fields['url'])
+        original_url = fields['url']
+        url = canonical_url(original_url)
         media = fields['media_type'].lower()
         if media in ('tv', 'television', 'radio', 'broadcast'):
             if not fields.get('clip_id'):
                 raise ValueError('Broadcast requires a stable clip ID to keep separate clips distinct')
             url = urlunsplit((*urlsplit(url)[:4], 'wcs-cm-record=' + quote(fields['clip_id'], safe='')))
         text = fields.get('transcript') or fields.get('text') or fields.get('description', '')
-        row = dict(fields, name='', link=url, url=url,
+        row = dict(fields, name='Critical Mention', link=url, url=url, original_url=original_url,
+                   passive_email=True, source_kind='criticalmention', image='',
                    published=published.isoformat(), date=published.isoformat(),
                    summary=fields.get('description', '') or text[:2000],
                    description=fields.get('description', '') or text[:2000], text=text,
                    firstEyes=datetime.now().isoformat(), cm_message_id=message_id)
+        if not restricted_url(original_url):
+            row.setdefault('publisher_url', original_url)
         rows.append(row)
+    return rows
+
+def resolve_title_url(url, store, request=None):
+    """Compatibility shim: tracking resolution is permanently disabled, including caches."""
+    return url
+
+def prepare_mentions(rows, store, cfg):
+    from mention_identity import local_key
+    if cfg.get('resolve_title_links'):
+        LOG.warning('resolve_title_links ignored: passive email ingestion forbids resolution')
+    for row in rows:
+        original = row.setdefault('original_url', row.get('url') or row['link'])
+        row.update(passive_email=True, source_kind='criticalmention', image='')
+        # Ignore legacy resolved URLs and cached aliases. Only explicit email fields count.
+        direct = row.get('publisher_url')
+        target = direct if direct and not restricted_url(direct) else original
+        row['url'] = row['link'] = target
+        row.pop('resolved_url', None)
+        if row.get('clip_id') or row.get('derived_clip_key') or restricted_url(target):
+            # Fragments are local record IDs, never decoded tracking destinations.
+            row['url'] = row['link'] = target.split('#', 1)[0] + '#wcs-cm-record=' + local_key(row)
     return rows
 
 def extract_pending(store, cfg):
@@ -251,6 +285,14 @@ def extract_pending(store, cfg):
             raw = store.raw_path(message_id).read_bytes()
             if hashlib.sha256(raw).hexdigest() != expected_hash:
                 raise ValueError('Raw email hash mismatch')
+            if cfg.get('sender_auth_domain'):
+                mail = BytesParser(policy=policy.default).parsebytes(raw)
+                results = [str(value) for value in mail.get_all('Authentication-Results', [])
+                           if str(value).lstrip().startswith('mx.google.com;')]
+                domain = re.escape(cfg['sender_auth_domain'])
+                if not results or not (re.search(r'dmarc=pass\b[^;]*header\.from=' + domain + r'\b', results[0])
+                    and re.search(r'dkim=pass\b[^;]*header\.i=@' + domain + r'\b', results[0])):
+                    raise ValueError('Gmail authentication headers do not verify expected sender domain')
             rows = parse_mail(raw, cfg['parser'], message_id)
             with store.db:
                 for ordinal, row in enumerate(rows):
@@ -271,6 +313,7 @@ def collect(cfg, service=None):
             LOG.exception('Gmail unavailable; processing previously captured emails')
         extract_pending(store, cfg)
         rows = [json.loads(row[0]) for row in store.db.execute('SELECT payload FROM mentions')]
+        rows = prepare_mentions(rows, store, cfg)
         LOG.info('Critical Mention durable mentions available=%d', len(rows))
         return rows
 

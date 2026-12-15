@@ -75,7 +75,8 @@ class IngestionTests(unittest.TestCase):
         import aiFunc as ai
         with patch.object(ts, 'config', return_value={'work_root': self.temp.name}), \
              patch.object(ai, 'ai_filter_engine', return_value=[]) as engine:
-            ts.classifier([])
+            ts.classifier([dict(title='DHA care access', description='Military health coverage',
+                                link='https://example.com/coverage')])
         self.assertEqual(engine.call_args.args[3], str(Path(self.temp.name) / 'masterdata/TricareNo.csv'))
 
     def test_non_private_repository_state_is_rejected(self):

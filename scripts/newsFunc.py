@@ -12,6 +12,7 @@ import re
 import os
 from process_limits import run_worker
 import request_policy
+from email_safety import passive_row, local_article, restricted_url
 
 ARTICLE_DEADLINE_SECONDS = 60
 
@@ -78,6 +79,7 @@ def _fetch_article_with_browser(url: str, browser, timeout: int = 30000, *, on_h
             locale="en-US",
             viewport={"width": 1280, "height": 800},
             java_script_enabled=True,
+            service_workers='block',
         )
         context.set_default_navigation_timeout(timeout)
         context.set_default_timeout(timeout)
@@ -93,6 +95,9 @@ def _fetch_article_with_browser(url: str, browser, timeout: int = 30000, *, on_h
 
         def guard_navigation(route):
             request = route.request
+            if restricted_url(request.url):
+                route.abort()
+                return
             if request.resource_type == "document" and request.frame == page.main_frame:
                 host = request_policy.hostname(request.url)
                 reason = request_policy.skip_reason(request.url)
@@ -107,9 +112,48 @@ def _fetch_article_with_browser(url: str, browser, timeout: int = 30000, *, on_h
                         route.abort()
                         return
                     visited_hosts.add(host)
-            route.continue_()
+            # Playwright routes do not intercept subsequent server redirects.
+            # Fetch each hop explicitly, including asset redirects, before fulfilment.
+            target = request.url
+            method = request.method
+            response = None
+            try:
+                for _ in range(10):
+                    if restricted_url(target):
+                        route.abort()
+                        return
+                    response = route.fetch(url=target, method=method, max_redirects=0)
+                    if response.status not in (301, 302, 303, 307, 308):
+                        route.fulfill(response=response)
+                        return
+                    location = response.headers.get('location')
+                    if not location:
+                        route.abort()
+                        return
+                    status = response.status
+                    target = urljoin(target, location)
+                    response.dispose()
+                    response = None
+                    if restricted_url(target):
+                        route.abort()
+                        return
+                    if request.resource_type == 'document':
+                        if not request_policy.before_request(target):
+                            route.abort()
+                            return
+                    if ((status == 303 and method != 'HEAD')
+                            or (status in (301, 302) and method == 'POST')):
+                        method = 'GET'
+                route.abort()
+            except Exception:
+                route.abort()
+            finally:
+                if response is not None:
+                    response.dispose()
 
         page.route("**/*", guard_navigation)
+        # Cover popups and frames as well as the article page.
+        context.route("**/*", guard_navigation)
 
         def inspect_response(response):
             if response.request.resource_type != "document" or response.frame != page.main_frame:
@@ -177,6 +221,8 @@ def block_page_reason(html):
 def fetch_article_with_playwright(url: str, timeout: int = 30000) -> str:
     """Bound standalone browser capture, including startup and cleanup."""
     global total_bytes_scraped, articles_scraped
+    if restricted_url(url):
+        return ''
     try:
         html = run_worker("html", {"url": url, "timeout": timeout}, max(ARTICLE_DEADLINE_SECONDS, timeout / 1000 + 30))["html"]
         if html:
@@ -281,6 +327,8 @@ def _alternate_article_body(soup, row: dict) -> tuple[str, str]:
 
 def parse_article(url: str, html_content: str, row: dict, *, use_newspaper=True, checkpoint=None) -> dict:
     """Prefer the existing Newspaper body; recover other bodies before using excerpts."""
+    if passive_row(row):
+        return local_article(row)
     now = datetime.now().isoformat()
     soup = BeautifulSoup(html_content or "", "html.parser")
     metadata = _page_metadata(soup, url)
@@ -364,6 +412,9 @@ def process_articles(articles: list[dict], min_delay: float = 0, max_delay: floa
 
     results = []
     for index, row in enumerate(linked_articles, 1):
+        if passive_row(row) or restricted_url(row['link']):
+            results.append(local_article(row))
+            continue
         polite_delay(min_delay, max_delay)
         print(f"Article {index}/{len(linked_articles)}: {row['link']} (deadline={ARTICLE_DEADLINE_SECONDS}s)", flush=True)
         try:

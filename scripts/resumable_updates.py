@@ -126,6 +126,11 @@ def _collect(queue, source, *, always_accept=None):
             return
     import logging
     collected = len(rows)
+    if source.get('tricare_screening'):
+        from tricare_sources import config as tricare_config
+        from tricare_screening import screen, VERSION
+        if tricare_config().get('commercial_screening', True):
+            rows = screen(rows, source['tricare_screening'], version=source.get('screening_policy', VERSION))
     rows = [row for row in rows if row.get("link") not in queue.known_urls]
     before = len(queue.state["items"])
     queue.add(rows, mode)
@@ -141,7 +146,10 @@ def _articles(queue):
         if should_pause():
             break
         if item["stage"] == "article":
-            if item["mode"] == "ready":
+            from email_safety import passive_row, local_article, restricted_url
+            if passive_row(item['row']) or restricted_url(item['row'].get('link', '')):
+                result = local_article(item['row'])
+            elif item["mode"] == "ready":
                 result = dict(item["row"])
             elif item["mode"] == "preview":
                 result = gf.get_link_preview(item["row"])

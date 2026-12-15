@@ -79,6 +79,7 @@ class ResumableUpdatesTests(unittest.TestCase):
             </item></channel></rss>'''.encode()
 
         class Response:
+            status_code = 200
             url = "https://example.com/feed"
             headers = {"content-type": "application/rss+xml"}
             def __enter__(self): return self

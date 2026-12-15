@@ -245,18 +245,55 @@ and pagination behavior are documented in [messages.list](https://developers.goo
 
 ## Identity, selection and limitations
 
-Publisher URLs are matched conservatively after removing UTM/fbclid/gclid tracking.
-Content query IDs, host, path, scheme and distinct outlet URLs remain meaningful.
-No title/content deduplication deletes syndicated publications. Multiple collection
-observations map to the archived article's URL. Critical Mention clip IDs provide
-stable identity across repeated alerts; broadcasts use a clip-specific URL fragment
-so separate clip records survive the CSV's URL-based deduplication. All extracted
-fields and original URLs remain in the private sidecar. Ambiguous vendor redirect
-links cannot be merged with publisher URLs without reliable destination evidence.
+Critical Mention is passive Gmail ingestion. Parsing uses delivered MIME only;
+it never renders email HTML, follows email links, loads images/styles/pixels,
+generates remote previews, or requests vendor websites. `resolve_title_links` is
+ignored even in older private configs. The compatibility resolver returns its input
+without requests or cached alias lookup. Original hrefs and raw messages stay in
+the private sidecar; SendGrid query strings are opaque and are never decoded to
+discover destinations. Only a title href on a publisher host or an explicitly
+labelled Publisher URL / Article URL field can provide a publisher link locally.
+Explicit Media ID and Clip ID fields are retained without decoding tracking tokens.
+
+Publisher URL equality removes only UTM/fbclid/gclid parameters. Local content
+matching requires an identical normalized headline, outlet, publication day and
+SHA-256 hash of a substantive excerpt (at least 100 characters and 16 words).
+Headlines/outlets use Unicode NFKC, case folding, HTML text extraction and punctuation/
+whitespace normalization. Excerpt hashes preserve punctuation and numeric signs.
+Different outlets remain separate even for identical
+syndicated text. Collection dates do not count as publication dates for cross-source
+matching. Identical CM emails can match on collection day within CM only. Headlines
+without sufficient excerpt/date evidence stay separate with `potential_duplicates`
+in the private observations. Conflicting publisher destinations also stay separate.
+No embedding/model service is used for duplicate identity; semantic similarity
+alone would not meet this precision threshold.
+
+A confident match to an existing Google Alerts record uses its publisher URL as
+`preferred_editorial_url`. Critical Mention attribution, matching evidence, original
+URL and extracted fields remain in private source observations, including when the
+existing archive/queue record prevents a second exported row. The UI does not yet
+display this sidecar provenance. Matching consults archive metadata, current queue
+rows and durable observations, so evidence survives restarts.
+
+Broadcast matching requires both records to be broadcast, matching station and
+explicit clip ID, or matching station, program, day, start/end timestamps and
+transcript hash. Conflicting clip IDs remain distinct. Local record fragments
+preserve different clips behind the same landing URL. Program and clip ID also
+participate in parser-derived clip keys. Missing metadata favors retention.
+
+Every CM row carries a passive flag. Ready, preview, article-worker and recovered
+queue paths preserve its delivered text and clear remote images without fetching
+even an explicit publisher URL. Shared HTTP/feed/preview requests and browser
+navigation also block Critical Mention, Onclusive and SendGrid hosts. HTTP and
+browser redirect hops are checked before each request; browser assets, frames and
+popups use the same guard, with service workers disabled. These safeguards apply
+to non-CM article retrieval too, preventing an unrelated feed or publisher redirect
+from reaching known vendor/tracking hosts. Custom email tracking domains remain
+protected by the CM row's passive flag.
 
 Different clips of one airing and related stories are retained separately. Automatic
-airing clustering/editorial grouping is deferred until actual program/station/time
-metadata is available. The existing report draft already suppresses identical
+airing clustering/editorial grouping beyond exact local evidence is deferred.
+The existing report draft already suppresses identical
 normalized headlines; editorial review remains necessary for related clips and
 syndication. Do not treat that draft suppression as deletion from analytical data.
 The UI is unchanged and does not yet display sidecar provenance. Gmail failures,
@@ -265,6 +302,11 @@ logged. Retained sidecar mentions are replayed idempotently into the queue, allo
 recovery when a crash happens between email processing, queue persistence and CSV export.
 
 ## Classification recommendations
+
+TRICARE now includes purpose-based commercial screening before normal queueing and
+inside the existing relevance call. See [implementation, captured-record results,
+audit and rollback details](tricare-commercial-screening.md). Set
+`commercial_screening: false` to restore the previous filtering path.
 
 Keep `qwen3:8b` initially. It is already installed and avoids adding another runtime.
 The machine has a Ryzen 9 7950X, approximately 95 GiB RAM and an RTX 4080 SUPER;
@@ -313,7 +355,10 @@ sentiment path in `aiFunc.py`, private-path ignore rules, README guide link and
 publisher cannot commit development work. Normal main-branch publication remains.
 
 Run `pipenv run python -m unittest discover -s tests -v` for regression checks.
-The final full suite passed 64 tests (46 existing plus 18 new). A run during heavy
+The passive-ingestion implementation passes 88 offline tests, including parser,
+local identity/provenance, legacy-configuration and saved-queue behavior, and
+blocked HTTP/browser redirects for documents and assets. No live vendor or tracker
+requests are needed for validation. An earlier run during heavy
 Git backup packing hit two pre-existing short process-start deadlines; after ending
 that competing packer, the full suite passed without changing those tests.
 The standalone Git bundle was cloned into a separate rehearsal directory and passed
@@ -323,4 +368,6 @@ December 15. No production articles were processed during that connectivity chec
 Transport/parser fixtures test mechanics, not the actual Critical Mention layout
 or classifier accuracy. Outstanding acceptance checks: real OAuth/retrieval, real
 sender/format validation, manually reviewed classification sample, real broadcast
-and redirect deduplication, copied-data UI/report review, then production approval.
+and broadcast deduplication, copied-data UI/report review, then production approval.
+Tracking-link resolution is outside the integration's permitted behavior and is
+not an acceptance check.

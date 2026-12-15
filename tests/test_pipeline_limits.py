@@ -191,6 +191,7 @@ class PipelineLimitsTests(unittest.TestCase):
     def test_feed_date_alias_survives_worker_json(self):
         xml = b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Story</title><updated>2026-10-02T12:00:00Z</updated><link href="https://example.com/story" /></entry></feed>'
         class Response:
+            status_code = 200
             url = "https://example.com/feed"
             headers = {"content-type": "application/atom+xml"}
             def __enter__(self): return self

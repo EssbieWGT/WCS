@@ -6,7 +6,11 @@ criticalmention-local/
 **/token*.json
 *.eml
 masterdata/
-scripts/
+scripts/*
+!scripts/email_safety.py
+!scripts/mention_identity.py
+!scripts/criticalmention_parser.py
+!scripts/tricare_screening.py
 development/
 harvested/
 
