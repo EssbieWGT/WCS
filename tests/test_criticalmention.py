@@ -82,6 +82,43 @@ class IngestionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cm.private_path(Path(__file__).resolve().parents[1] / 'unsafe-state')
 
+    def oauth_modules(self, account):
+        credentials = SimpleNamespace(valid=True, scopes=[cm.SCOPE], granted_scopes=[cm.SCOPE],
+                                      to_json=lambda: json.dumps({'scopes': [cm.SCOPE]}))
+        flow = Mock()
+        flow.run_local_server.return_value = credentials
+        installed = Mock()
+        installed.from_client_secrets_file.return_value = flow
+        service = Mock()
+        service.users.return_value.getProfile.return_value.execute.return_value = {'emailAddress': account}
+        modules = {
+            'google.oauth2.credentials': SimpleNamespace(Credentials=Mock()),
+            'google.auth.transport.requests': SimpleNamespace(Request=Mock()),
+            'google_auth_oauthlib.flow': SimpleNamespace(InstalledAppFlow=installed),
+            'googleapiclient.discovery': SimpleNamespace(build=Mock(return_value=service)),
+            'google_auth_httplib2': SimpleNamespace(AuthorizedHttp=Mock()),
+            'httplib2': SimpleNamespace(Http=Mock()),
+        }
+        return modules, flow
+
+    def test_oauth_requests_readonly_for_dedicated_account_before_saving(self):
+        modules, flow = self.oauth_modules(cm.MAILBOX)
+        token = Path(self.temp.name) / 'token.json'
+        cfg = dict(token_file=str(token), credentials_file=str(Path(self.temp.name)/'client.json'))
+        with patch.dict(sys.modules, modules):
+            cm.gmail_service(cfg, authorize=True)
+        self.assertEqual(json.loads(token.read_text())['scopes'], [cm.SCOPE])
+        self.assertEqual(flow.run_local_server.call_args.kwargs['login_hint'], cm.MAILBOX)
+        self.assertEqual(modules['google_auth_oauthlib.flow'].InstalledAppFlow.from_client_secrets_file.call_args.args[1], [cm.SCOPE])
+
+    def test_oauth_wrong_account_does_not_save_token(self):
+        modules, flow = self.oauth_modules('wrong@example.com')
+        token = Path(self.temp.name) / 'token.json'
+        cfg = dict(token_file=str(token), credentials_file=str(Path(self.temp.name)/'client.json'))
+        with patch.dict(sys.modules, modules), self.assertRaisesRegex(ValueError, 'dedicated'):
+            cm.gmail_service(cfg, authorize=True)
+        self.assertFalse(token.exists())
+
     def test_sender_and_profile_gate_never_discard_mail(self):
         self.store.save_mail('one', mail(block()))
         cm.extract_pending(self.store, dict(self.cfg, parser_verified=False))

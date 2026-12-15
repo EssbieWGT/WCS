@@ -124,6 +124,23 @@ credentials may need re-entry through Task Scheduler. The task was not modified 
 
 ## Gmail setup and representative-email inspection
 
+The current authorization trial has a verified copy of all four TRICARE CSV files
+under `.local-backups/gmail-baseline-20261215T160805Z`, an isolated `state_dir` at
+`criticalmention-local/gmail-baseline`, and a private config at `.local-secrets/tricare-dev.json`.
+Optional Gmail libraries are installed only in `.local-backups/gmail-python`; the
+existing production environment was not changed. Run `powershell -ExecutionPolicy
+Bypass -File tools/gmail_dev.ps1 authorize` to authorize using those private libraries.
+Use the same launcher with `capture` or `inspect` afterward. The helper restores
+`PYTHONPATH` on exit and never sets the production collection config. Skip the general
+dependency installation and config-copy steps below for this prepared trial.
+
+The browser suggests the dedicated mailbox and waits up to five minutes. Only
+read-only Gmail access is requested. The token is saved after checking the mailbox
+identity and granted scope; signing into the wrong account does not save its token.
+At preparation time, the Cloud Desktop client JSON was still awaited; no real emails
+had been retrieved or classified. Two new mocked authorization tests passed alongside
+the 18 existing ingestion tests. Real OAuth validation is a separate pending check.
+
 Follow [Google's Gmail Python quickstart](https://developers.google.com/workspace/gmail/api/quickstart/python)
 for the Cloud console flow, adapting the audience for this consumer Gmail account:
 

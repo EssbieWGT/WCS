@@ -150,6 +150,7 @@ def gmail_service(cfg, authorize=False):
         if set(recorded_scopes) != {SCOPE}:
             raise ValueError('Existing token scope must be exactly gmail.readonly; use a fresh token file')
     creds = Credentials.from_authorized_user_file(str(token), [SCOPE]) if token.exists() else None
+    save_token = False
     if creds and set(creds.scopes or []) != {SCOPE}:
         raise ValueError('Token must have exactly gmail.readonly scope; reauthorize with a fresh token file')
     if not creds or not creds.valid:
@@ -157,15 +158,21 @@ def gmail_service(cfg, authorize=False):
             creds.refresh(Request())
         elif authorize:
             flow = InstalledAppFlow.from_client_secrets_file(cfg['credentials_file'], [SCOPE])
-            creds = flow.run_local_server(port=0, access_type='offline', prompt='consent')
+            creds = flow.run_local_server(port=0, access_type='offline', prompt='consent',
+                                          login_hint=MAILBOX, timeout_seconds=300)
         else:
             raise RuntimeError('Authorize interactively first with the authorize command')
-        atomic_bytes(token, creds.to_json().encode())
+        save_token = True
+    granted = getattr(creds, 'granted_scopes', None)
+    if granted is not None and set(granted) != {SCOPE}:
+        raise ValueError('Authorization must grant exactly gmail.readonly')
     http = google_auth_httplib2.AuthorizedHttp(creds, http=httplib2.Http(timeout=30))
     service = build('gmail', 'v1', http=http, cache_discovery=False)
     profile = execute(service.users().getProfile(userId='me'))
     if profile['emailAddress'].lower() != MAILBOX.lower():
         raise ValueError('Authorized account is not the dedicated WCS mailbox')
+    if save_token:
+        atomic_bytes(token, creds.to_json().encode())
     return service
 
 def capture(service, store):
