@@ -112,7 +112,17 @@ class QualityTests(unittest.TestCase):
         client.generate.return_value={'response':json.dumps(dict(level='irrelevant',evidence='Delivered military health evidence'))}
         with patch.object(sources,'config',return_value=cfg),patch('ollama.Client',return_value=client):
             self.assertIsNone(quality.review_result(candidate,candidate.copy()))
-        self.assertEqual(client.generate.call_count,1)
+        self.assertEqual(client.generate.call_count,0)
+
+    def test_cached_acceptance_of_related_story_teaser_requires_review(self):
+        candidate=row(title='Entegrity awarded Army evidence portal contract',text='TekSynap wins Defense Health Agency network contract. Event Spotlight. About Us.',description='Related DHA story',extraction_status='extraction_failed')
+        key=quality.digest(json.dumps({k:candidate.get(k) for k in ('title','text','description','extraction_status')},sort_keys=True))
+        cache=quality.configured_cache()
+        cache.put('context',key,dict(level='substantive',retain=True,reason='context_model',evidence='TekSynap wins Defense Health Agency network contract.'))
+        cache.close()
+        with patch('ollama.Client') as client:
+            self.assertIsNone(quality.review_result(candidate,candidate.copy()))
+        client.assert_not_called()
 
     def test_uncertain_article_stays_queued_instead_of_being_published(self):
         candidate=row(title='Unknown article',text='Some unrelated text',description='Unclear subject')

@@ -411,10 +411,14 @@ def review_result(original, result):
     try:
         key = digest(json.dumps({k: row.get(k) for k in ('title', 'text', 'description', 'extraction_status')}, sort_keys=True))
         decision = cache.get('context', key)
-        if decision and decision['level'] == 'insufficient_evidence':
+        if decision and (decision['level'] == 'insufficient_evidence' or (decision.get('reason') == 'context_model' and extraction_status(row) not in ('primary_article','delivered_transcript'))):
             decision = None
         if decision is None:
             decision = relevance(row)
+            if decision['level'] == 'insufficient_evidence' and extraction_status(row) not in ('primary_article','delivered_transcript'):
+                cache.observe(row,dict(decision,reason='primary_content_required'))
+                result['relevance_level'] = decision['level']
+                return None
             if decision['retain'] and decision['level'] == 'insufficient_evidence' and cfg.get('quality_context_llm', True):
                 # A bounded contextual budget keeps uncertain items from consuming the hour.
                 # Budget-deferred decisions are retained and not cached as final judgments.
@@ -501,7 +505,7 @@ def export_stories(data_path, uploads_path):
             key=digest(json.dumps({k: row.get(k) for k in ('title','text','description','extraction_status')},sort_keys=True))
             decision=cache.get('context',key)
             if decision:
-                row['relevance_level']=decision['level']
+                row['relevance_level']='insufficient_evidence' if decision.get('reason') == 'context_model' and extraction_status(row) not in ('primary_article','delivered_transcript') else decision['level']
     finally:
         cache.close()
     reference_path = Path(__file__).resolve().parents[1]/'config/tricare-outlets.json'
