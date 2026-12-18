@@ -41,7 +41,7 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(decision['level'],'insufficient_evidence')
 
     def test_added_publisher_blacklist_covers_subdomains_and_cached_work(self):
-        for domain in ('mccareer.org','clearancejobs.com','patch.com'):
+        for domain in ('mccareer.org','clearancejobs.com','patch.com','flippingbook.com'):
             for url in ('https://'+domain+'/story','https://news.'+domain+'/story'):
                 candidate=row(url=url)
                 self.assertFalse(quality.relevance(candidate)['retain'])
@@ -51,6 +51,12 @@ class QualityTests(unittest.TestCase):
             self.assertTrue(quality.relevance(row(url='https://'+domain+'.example.org/story'))['retain'])
             self.assertTrue(quality.relevance(row(title='TRICARE coverage mentions '+domain))['retain'])
             self.assertFalse(quality.relevance(row(url='https://ct.sendgrid.net/opaque',outlet='WWW.'+domain.upper()))['retain'])
+
+    def test_flippingbook_publisher_label_is_blocked_behind_opaque_links(self):
+        for label in ('FlippingBook',' flippingbook ','FLIPPINGBOOK'):
+            self.assertFalse(quality.relevance(row(url='https://ct.sendgrid.net/opaque',outlet=label))['retain'])
+        self.assertTrue(quality.relevance(row(title='TRICARE story mentions FlippingBook',outlet='Independent publisher'))['retain'])
+        self.assertTrue(quality.relevance(row(outlet='FlippingBook mentioned by publisher'))['retain'])
 
     def test_primary_extraction_excludes_surrounding_entity(self):
         html = '<nav>TRICARE news</nav><h1>City budget</h1><article><p>' + TEXT + '</p><aside>Defense Health Agency</aside><div class="related-stories">Military Health System</div></article>'

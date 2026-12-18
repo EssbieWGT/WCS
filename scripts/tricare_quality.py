@@ -25,7 +25,7 @@ ENTITY = re.compile(r'\b(?:tricare|defense health agency|military health system)
 BLOCK = re.compile(r'access denied|restricted access|automated bots|verify you are human|'
                    r'captcha|subscribe to read|enable javascript|request blocked', re.I)
 ERROR_PAGE = re.compile(r"hmm.*can.t reach this page|sorry[, ]+something went wrong|this page isn.t working|page not found",re.I)
-DENIED_DOMAINS = ('dvidshub.net', 'rlxc.plan.io', 'mccareer.org', 'clearancejobs.com', 'patch.com')
+DENIED_DOMAINS = ('dvidshub.net', 'rlxc.plan.io', 'mccareer.org', 'clearancejobs.com', 'patch.com', 'flippingbook.com')
 AGGREGATORS = ('yahoo.com', 'msn.com', 'newsbreak.com')
 
 
@@ -213,6 +213,8 @@ def publisher_blacklist_evidence(row):
     # Only exact domain-shaped publisher labels; never inspect titles or opaque URL tokens.
     for field in ('outlet','publisher','publisher_domain'):
         label = str(row.get(field,'')).strip().lower().rstrip('.')
+        if label == 'flippingbook':
+            return field + ': ' + label
         if re.fullmatch(r'[a-z0-9.-]+', label) and domain_is('https://'+label,DENIED_DOMAINS):
             return field + ': ' + label
     return ''
