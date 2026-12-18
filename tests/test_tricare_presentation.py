@@ -13,7 +13,7 @@ sys.path.insert(0,str(ROOT/'scripts'))
 sys.path.insert(0,str(ROOT))
 from bs4 import BeautifulSoup
 import tricare_quality as quality
-from tricare_presentation import present,publication_key,rank,usable_link
+from tricare_presentation import present,publication_key,rank,usable_link,display_link
 from test_tricare_quality import row,TEXT
 
 
@@ -95,6 +95,47 @@ class PresentationTests(unittest.TestCase):
         self.assertEqual(usable_link(row(url='javascript:alert(1)')),'')
         self.assertEqual(usable_link(row()),'https://publisher.test/story')
 
+    def test_manual_links_and_missing_publisher_preserve_production_behavior(self):
+        tracker='https://ct.sendgrid.net/token'
+        self.assertEqual(display_link(row(url=tracker)),tracker)
+        self.assertEqual(display_link(row(url='https://publisher.test/blocked',error='Y')),'https://publisher.test/blocked')
+        self.assertEqual(display_link(row(url='javascript:alert(1)')),'')
+        self.assertEqual(display_link(row(url='https://user:password@publisher.test/a')),'')
+        report=quality.analyze([row(outlet='')])
+        self.assertEqual(report['records'][0]['normalized_outlet'],'publisher.test')
+
+    def test_incomplete_sentiment_export_preserves_last_complete_sidecar(self):
+        import tricare_sources
+        sample=row(sentiment='')
+        csv_path=self.root/'tricare.csv'
+        with csv_path.open('w',newline='',encoding='utf-8') as stream:
+            writer=csv.DictWriter(stream,fieldnames=list(sample));writer.writeheader();writer.writerow(sample)
+        sidecar=self.root/'tricare.stories.json'
+        previous=json.dumps(dict(records=[],clusters=[]))
+        sidecar.write_text(previous,encoding='utf-8')
+        with patch.object(tricare_sources,'config',return_value=dict(work_root=str(self.root))),patch('resumable_updates.should_pause',return_value=True),patch('aiFunc.tricare_sentiment_analysis') as classify:
+            quality.export_stories(csv_path,csv_path)
+        classify.assert_not_called()
+        self.assertEqual(sidecar.read_text(encoding='utf-8'),previous)
+
+    def test_export_holds_saved_uncertain_records_out_of_published_groups(self):
+        import tricare_sources
+        good=row(sentiment=0,description='TRICARE coverage',extraction_status='primary_article')
+        held=row(title='Teleflex transaction',url='https://other.test/deal',link='https://other.test/deal',text='Unrelated company transaction details only',description='A transaction',sentiment='',extraction_status='extraction_failed')
+        csv_path=self.root/'tricare.csv'
+        with csv_path.open('w',newline='',encoding='utf-8') as stream:
+            writer=csv.DictWriter(stream,fieldnames=list(good));writer.writeheader();writer.writerows([good,held])
+        with patch.object(tricare_sources,'config',return_value=dict(work_root=str(self.root))):
+            cache=quality.configured_cache()
+            cache.observe(held,dict(level='insufficient_evidence',retain=True));cache.close()
+            with patch('aiFunc.tricare_sentiment_analysis') as classify:
+                quality.export_stories(csv_path,csv_path)
+            classify.assert_not_called()
+        report=json.loads((self.root/'tricare.stories.json').read_text(encoding='utf-8'))
+        self.assertEqual(len(report['records']),2)
+        self.assertEqual(len(report['clusters']),1)
+        self.assertEqual(report['records'][report['clusters'][0]['representative']]['title'],good['title'])
+
     def test_failed_extraction_preserves_the_alert_headline(self):
         import tricare_sources
         with patch.object(tricare_sources,'config',return_value=dict(work_root=str(self.root))):
@@ -116,7 +157,7 @@ class PresentationTests(unittest.TestCase):
             self.assertEqual(len(next(csv.reader(stream))),17)
 
     def test_existing_clips_and_selection_routes_group_with_minimal_children(self):
-        items=[row(sentiment=-1),row(url='https://ct.sendgrid.net/PRIVATE',outlet='Another publisher',text=TEXT+' CHILD_SECRET_TEXT',sentiment=1)]
+        items=[row(sentiment=-1),row(url='javascript:PRIVATE',outlet='Another publisher',text=TEXT+' CHILD_SECRET_TEXT',sentiment=1)]
         report=quality.analyze(items)
         (self.root/'tricare.stories.json').write_text(json.dumps(report),encoding='utf-8')
         with (self.root/'tricareview.csv').open('w',newline='') as stream:

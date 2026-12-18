@@ -191,7 +191,11 @@ def _articles(queue):
             queue.attempt_path.unlink(missing_ok=True)
         if item['stage'] == 'quality_review' and not should_pause():
             from tricare_quality import review_result
-            if not review_result(item['row'], item['result']):
+            decision = review_result(item['row'], item['result'])
+            if decision is None:
+                queue.save()
+                continue
+            if not decision:
                 item['stage'] = 'rejected'
                 queue.save()
                 continue

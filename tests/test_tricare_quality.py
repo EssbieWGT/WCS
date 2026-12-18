@@ -111,8 +111,22 @@ class QualityTests(unittest.TestCase):
         client=Mock()
         client.generate.return_value={'response':json.dumps(dict(level='irrelevant',evidence='Delivered military health evidence'))}
         with patch.object(sources,'config',return_value=cfg),patch('ollama.Client',return_value=client):
-            self.assertTrue(quality.review_result(candidate,candidate.copy()))
+            self.assertIsNone(quality.review_result(candidate,candidate.copy()))
         self.assertEqual(client.generate.call_count,1)
+
+    def test_uncertain_article_stays_queued_instead_of_being_published(self):
+        candidate=row(title='Unknown article',text='Some unrelated text',description='Unclear subject')
+        queue=UpdateQueue(self.root/'pending.json',dict(sentiment=True))
+        queue.state['items']=[dict(row=candidate,result=candidate.copy(),stage='quality_review')]
+        updates._articles(queue)
+        self.assertEqual(queue.state['items'][0]['stage'],'quality_review')
+        self.assertEqual(queue.pending,1)
+
+    def test_extraction_keeps_delivered_headline_and_source_fallback(self):
+        html='<h1>News</h1><article><p>'+TEXT+'</p></article>'
+        result=quality.extract_result('https://publisher.test/a',html,row(outlet='',title='Specific delivered headline'))
+        self.assertEqual(result['title'],'Specific delivered headline')
+        self.assertEqual(result['outlet'],'publisher.test')
 
     def test_grouped_preview_requires_login_and_feature_flag_and_escapes_content(self):
         import os

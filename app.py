@@ -255,6 +255,7 @@ def view_file(filename, option):
                 categories={}
                 for group in report['clusters']:
                     row={key: report['records'][group['representative']].get(key, '') for key in ('title','outlet','published','authors','market','description','domain','state')}
+                    row['outlet']=report['records'][group['representative']].get('normalized_outlet') or row['outlet']
                     categories.setdefault(group['category'], len(categories)+1)
                     row.update(category=group['category'], categoryorder=categories[group['category']], articleorder=group['articleorder'], url=group['preferred_editorial_url'])
                     clip_rows.append(row)

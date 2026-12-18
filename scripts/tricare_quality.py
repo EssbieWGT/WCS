@@ -375,7 +375,8 @@ def extract_result(url, html, row, checkpoint=None):
         result = dict(row, **{k: v for k, v in extraction.items() if k != 'title'})
         result.update(url=url, published=row.get('published') or row.get('date', ''),
                       firstEyes=row.get('firstEyes') or datetime.now().isoformat(),
-                      title=(extraction['title'] if extraction['text'] else '') or row.get('title', ''),
+                      title=row.get('title') or (extraction['title'] if extraction['text'] else ''),
+                      outlet=row.get('outlet') or urlsplit(url).hostname or '',
                       text=extraction['text'] or BeautifulSoup(fallback, 'html.parser').get_text(' ', strip=True),
                       description=BeautifulSoup(fallback, 'html.parser').get_text(' ', strip=True),
                       error='N' if extraction['text'] else 'Y')
@@ -410,6 +411,8 @@ def review_result(original, result):
     try:
         key = digest(json.dumps({k: row.get(k) for k in ('title', 'text', 'description', 'extraction_status')}, sort_keys=True))
         decision = cache.get('context', key)
+        if decision and decision['level'] == 'insufficient_evidence':
+            decision = None
         if decision is None:
             decision = relevance(row)
             if decision['retain'] and decision['level'] == 'insufficient_evidence' and cfg.get('quality_context_llm', True):
@@ -418,7 +421,7 @@ def review_result(original, result):
                 if _context_calls >= cfg.get('quality_context_max_calls', 10):
                     cache.observe(row, dict(decision, reason='context_budget_deferred'))
                     result['relevance_level'] = 'insufficient_evidence'
-                    return True
+                    return None
                 import ollama
                 supplied = json.dumps({k: row.get(k, '') for k in ('title', 'text', 'description', 'extraction_status')}, ensure_ascii=False)
                 try:
@@ -437,11 +440,15 @@ def review_result(original, result):
                     # Do not cache an infrastructure failure; next run can retry.
                     cache.observe(row, dict(decision, reason='context_model_unavailable', error_type=type(error).__name__))
                     result['relevance_level'] = 'insufficient_evidence'
-                    return True
+                    return None
+            if decision['level'] == 'insufficient_evidence':
+                cache.observe(row, decision)
+                result['relevance_level'] = decision['level']
+                return None
             cache.put('context', key, decision)
         cache.observe(row, decision)
         result['relevance_level'] = decision['level']
-        return decision['retain']
+        return None if decision['level'] == 'insufficient_evidence' else decision['retain']
     finally:
         cache.close()
 
@@ -480,14 +487,21 @@ def export_stories(data_path, uploads_path):
         metadata={}
         fields=('extraction_status','extraction_method','station','media_type','content_start','content_end',
                 'program','verified_origin','link_verification','transcript','original_url','publisher_domain')
-        for payload, in cache.db.execute('SELECT payload FROM records ORDER BY rowid DESC'):
+        for payload, decision_payload in cache.db.execute('SELECT payload,decision FROM records ORDER BY rowid DESC'):
             item=json.loads(payload)
             for url in {item.get('url'),item.get('link'),item.get('original_url')} & wanted:
                 saved=metadata.setdefault(url,{})
                 for field in fields:
                     if item.get(field) and field not in saved:
                         saved[field]=item[field]
+                if item.get('extraction_status'):
+                    saved.setdefault('relevance_level', json.loads(decision_payload).get('level'))
         rows=[dict(row,**metadata.get(row.get('url'),{})) for row in rows]
+        for row in rows:
+            key=digest(json.dumps({k: row.get(k) for k in ('title','text','description','extraction_status')},sort_keys=True))
+            decision=cache.get('context',key)
+            if decision:
+                row['relevance_level']=decision['level']
     finally:
         cache.close()
     reference_path = Path(__file__).resolve().parents[1]/'config/tricare-outlets.json'
@@ -498,12 +512,17 @@ def export_stories(data_path, uploads_path):
     override_path = Path(config().get('representative_overrides') or sidecar.with_name('tricare.representatives.json'))
     overrides = json.loads(override_path.read_text(encoding='utf-8')) if override_path.exists() else {}
     result = analyze(rows, outlet_reference=reference, previous=previous,overrides=overrides)
+    # Preserve all underlying rows, but do not publish groups with only unresolved/rejected evidence.
+    result['clusters']=[g for g in result['clusters'] if any(result['records'][i].get('relevance_level') not in ('insufficient_evidence','incidental','irrelevant') for i in g['members'])]
     from tricare_presentation import present
     from resumable_updates import should_pause
     import aiFunc as ai
     def classify(row):
         return '' if should_pause() else cached_sentiment(row, ai.tricare_sentiment_analysis)
     present(result, previous=previous, classifier=classify,overrides=overrides)
+    # A budget-limited pass must not replace complete published sentiment with pending badges.
+    if any(str(g.get('display_sentiment')) not in ('-1','0','1','-1.0','0.0','1.0') for g in result['clusters']):
+        return
     cache = configured_cache()
     try:
         for row in result['records']:

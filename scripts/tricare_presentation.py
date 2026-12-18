@@ -45,6 +45,16 @@ def usable_link(row):
     return ''
 
 
+def display_link(row):
+    """Keep stored links available for manual clicks; never fetch or verify them."""
+    url = row.get('url') or row.get('link') or ''
+    try:
+        parts = urlsplit(url)
+        return url if parts.scheme.lower() in ('http','https') and parts.hostname and not (parts.username or parts.password) else ''
+    except (TypeError,ValueError):
+        return ''
+
+
 def rank(row, table):
     from tricare_quality import domain_is, extraction_status
     policy = outlet_policy(row, table)
@@ -68,6 +78,7 @@ def present(report, table=None, previous=None, overrides=None, classifier=None):
     rows = report['records']
     for row in rows:
         row['_display_key'] = publication_key(row)
+        row['normalized_outlet'] = row.get('normalized_outlet') or row.get('outlet') or (urlsplit(display_link(row)).hostname if display_link(row) and not restricted_url(display_link(row)) else '') or 'Source unavailable'
     for group in report['clusters']:
         members = group['members']
         by_key = {publication_key(rows[i]): i for i in members}
@@ -86,7 +97,7 @@ def present(report, table=None, previous=None, overrides=None, classifier=None):
         row = rows[representative]
         group.update(representative=representative, representative_key=publication_key(row),
                      representative_reason=reason, headline=row.get('title',''),
-                     display_sentiment=row.get('sentiment',''), preferred_editorial_url=usable_link(row))
+                     display_sentiment=row.get('sentiment',''), preferred_editorial_url=display_link(row))
         # Reuse the previous canonical classification only for highly similar complete bodies.
         prior_row = next((r for r in previous.get('records',[]) if publication_key(r)==prior.get('representative_key')),None)
         if prior_row and prior.get('display_sentiment','') != '' and group['representative_key'] == prior.get('representative_key') and plain(row.get('text')) == plain(prior_row.get('text')):
@@ -103,5 +114,5 @@ def present(report, table=None, previous=None, overrides=None, classifier=None):
                 group['display_sentiment'] = classifier(row)
         group['children'] = [dict(key=publication_key(rows[i]), outlet=rows[i].get('normalized_outlet') or rows[i].get('outlet',''),
                                   published=rows[i].get('published') or rows[i].get('date',''),
-                                  market=rows[i].get('market',''), url=usable_link(rows[i])) for i in members]
+                                  market=rows[i].get('market',''), url=display_link(rows[i])) for i in members]
     return report
