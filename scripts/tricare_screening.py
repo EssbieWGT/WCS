@@ -31,6 +31,7 @@ TARGET = r'\b(?:tricare|defense health agency|military health system|dha|mhs)\b'
 REPORTING = re.compile(r'\b(?:reporters?|reporting|investigat\w*|lawsuit|commissioners?|critics?|'
                        r'according to|told|said|patients? report\w*|whistleblow\w*)\b')
 PROMOTION = re.compile(r'\b(?:call (?:us )?today|make an appointment|book (?:now|an appointment)|'
+                       r'request an appointment|admissions (?:line|team)|'
                        r'shop now|add to cart|buy now|our (?:patients|clients|services)|'
                        r'we (?:accept|offer)|welcomes patients|compassionate .{0,30}team|'
                        r'sponsored (?:content|post|article)|paid (?:advertisement|promotion)|'
@@ -67,7 +68,7 @@ def deterministic(row):
         return category, 'Explicit item-level advertising label without substantive benefit evidence'
     if REPORTING.search(title) or REPORTING.search(text) and not re.search(r'\b(?:launch\w*|announc\w*|introduc\w*)\b', title):
         return None
-    accepts = re.search(r'\baccept\w*.{0,180}\btricare\b|\btricare\b.{0,80}\baccept\w*', text)
+    accepts = re.search(r'\b(?:accept\w*|in network).{0,500}\btricare\b|\btricare\b.{0,80}\b(?:accept\w*|in network)', text)
     pitch = PROMOTION.search(text)
     if accepts and pitch and not REPORTING.search(text):
         media = str(row.get('media_type', '')).lower()

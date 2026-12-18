@@ -156,6 +156,66 @@ class PresentationTests(unittest.TestCase):
         with (self.root/'uploads/tricare.csv').open(encoding='utf-8-sig',newline='') as stream:
             self.assertEqual(len(next(csv.reader(stream))),17)
 
+    def test_provider_promotions_with_long_insurance_lists_and_admissions_calls(self):
+        from tricare_screening import deterministic
+        dental=row(title='Bishop Family Dental Offers Family and Same-Day Dental Care',text='Bishop Family Dental accepts '+('insurance plans, '*20)+'TRICARE. Patients can request an appointment online.')
+        recovery=row(title='Ritual Recovery Offers Virtual Addiction Treatment',text='Virtual care is in network with Blue Cross, Aetna and Tricare. Call the admissions line to check insurance.')
+        for sample in (dental,recovery):
+            self.assertEqual(deterministic(sample)[0],'provider_marketing')
+            self.assertFalse(quality.relevance(sample)['retain'])
+            self.assertFalse(quality.review_result(sample,sample.copy()))
+        substantive=dict(recovery,title='TRICARE eligibility changes next month',text='TRICARE eligibility changes next month. Independent benefit guidance includes an admissions line.')
+        self.assertIsNone(deterministic(substantive))
+
+    def test_download_matches_live_representatives_scores_and_editorial_choices(self):
+        import io
+        items=[row(sentiment=-1,description='Coverage'),row(url='https://other.test/story',sentiment=1,description='Another copy')]
+        report=quality.analyze(items)
+        self.assertEqual(len(report['clusters']),1)
+        group=report['clusters'][0]
+        group['display_sentiment']=0
+        report['records'][group['representative']]['sentiment']=''
+        report['records'].extend([row(title='Bishop Family Dental Offers Family and Same-Day Dental Care in Salt Lake City',url='https://excluded.test/dental'),row(title='Ritual Recovery Offers Virtual Addiction Treatment to Adults Across North Carolina',url='https://excluded.test/recovery')])
+        sidecar=self.root/'tricare.stories.json'
+        sidecar.write_text(json.dumps(report),encoding='utf-8')
+        raw_path=self.root/'tricare.csv'
+        with raw_path.open('w',newline='',encoding='utf-8') as stream:
+            writer=csv.DictWriter(stream,fieldnames=['title','url','sentiment'],extrasaction='ignore');writer.writeheader();writer.writerows(report['records'])
+        original=raw_path.read_bytes()
+        (self.root/'saf.csv').write_bytes(b'other client unchanged')
+        with patch.dict(self.app.app.config,{'SECRET_KEY':'test','TESTING':True,'TEMP_UPLOAD_FOLDER':str(self.root),'PERSISTENT_UPLOAD_FOLDER':str(self.root)}),patch.dict(os.environ,{'WCS_TRICARE_STORIES':'1'}):
+            client=self.app.app.test_client()
+            with client.session_transaction() as session:session['logged_in']=True
+            def check(expected_score):
+                soup=BeautifulSoup(client.get('/live_view/tricare.csv').data,'html.parser')
+                for route in ('/download/tricare.csv','/uploads/tricare.csv'):
+                    response=client.get(route)
+                    downloaded=list(csv.DictReader(io.StringIO(response.data.decode('utf-8-sig'))))
+                    self.assertEqual(len(downloaded),len(soup.select('article.preview-card')))
+                    self.assertEqual(len(downloaded),1)
+                    self.assertEqual(downloaded[0]['title'],soup.select_one('article h3').text)
+                    self.assertEqual(downloaded[0]['url'],soup.select_one('article h3 a')['href'])
+                    self.assertEqual(float(downloaded[0]['sentiment']),expected_score)
+                    self.assertEqual(len(downloaded[0]),17)
+                    self.assertNotIn(b'Bishop Family Dental',response.data)
+                    self.assertNotIn(b'Ritual Recovery',response.data)
+            check(0)
+            alternate=next(c for c in group['children'] if c['key']!=group['representative_key'])
+            with client.session_transaction() as session:token=session['tricare_csrf']
+            self.assertEqual(client.post('/tricare/representative',json=dict(story_id=group['story_id'],representative=alternate['key']),headers={'X-CSRF-Token':token}).status_code,200)
+            expected=next(r['sentiment'] for r in report['records'] if publication_key(r)==alternate['key'])
+            check(float(expected))
+            with client.get('/download/saf.csv') as response:
+                self.assertEqual(response.data,b'other client unchanged')
+            with patch.dict(os.environ,{'WCS_TRICARE_STORIES':'0'}):
+                with client.get('/download/tricare.csv') as response:
+                    self.assertEqual(response.data,original)
+                with client.get('/uploads/tricare.csv') as response:
+                    self.assertEqual(response.data,original)
+            report['clusters']=[];sidecar.write_text(json.dumps(report),encoding='utf-8')
+            self.assertEqual(list(csv.DictReader(io.StringIO(client.get('/download/tricare.csv').data.decode('utf-8-sig')))),[])
+        self.assertEqual(raw_path.read_bytes(),original)
+
     def test_existing_clips_and_selection_routes_group_with_minimal_children(self):
         items=[row(sentiment=-1),row(url='javascript:PRIVATE',outlet='Another publisher',text=TEXT+' CHILD_SECRET_TEXT',sentiment=1)]
         report=quality.analyze(items)

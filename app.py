@@ -1,7 +1,8 @@
-from flask import Flask, render_template, request, redirect, url_for, session, send_from_directory
+from flask import Flask, render_template, request, redirect, url_for, session, send_from_directory, Response
 from flask import flash
 import os
 import csv
+import io
 from werkzeug.utils import secure_filename
 from datetime import datetime
 import pandas as pd
@@ -80,6 +81,10 @@ def main_page():
 
 @app.route('/download/<filename>')
 def download_file(filename):
+    if filename.lower() == 'tricare.csv':
+        response = tricare_display_csv(attachment=True)
+        if response is not None:
+            return response
     return send_from_directory(app.config['TEMP_UPLOAD_FOLDER'], filename, as_attachment=True)
 
 @app.route('/upload/<filename>', methods=['POST'])
@@ -147,6 +152,10 @@ def upload_file(filename):
 
 @app.route('/uploads/<filename>')
 def uploads(filename):
+    if filename.lower() == 'tricare.csv':
+        response = tricare_display_csv()
+        if response is not None:
+            return response
     # Editorial selections survive deployments in persistent storage.
     if filename.lower().endswith('view.csv') and os.path.isfile(os.path.join(app.config['PERSISTENT_UPLOAD_FOLDER'], filename)):
         return send_from_directory(app.config['PERSISTENT_UPLOAD_FOLDER'], filename)
@@ -191,6 +200,28 @@ def load_tricare_groups():
     override_path=Path(app.config['PERSISTENT_UPLOAD_FOLDER'])/'tricare.representatives.json'
     overrides=json.loads(override_path.read_text(encoding='utf-8')) if override_path.exists() else {}
     return present(report,previous=report,overrides=overrides)
+
+
+def tricare_display_csv(attachment=False):
+    """Export precisely the representatives and scores used by the Live view."""
+    report = load_tricare_groups()
+    if report is None:
+        return None
+    columns = ['id','name','published','outlet','title','authors','category','market',
+               'categoryorder','articleorder','url','description','text','image',
+               'error','sentiment','firstEyes']
+    output = io.StringIO(newline='')
+    writer = csv.DictWriter(output,fieldnames=columns,extrasaction='ignore')
+    writer.writeheader()
+    for group in report['clusters']:
+        row = dict(report['records'][group['representative']])
+        row.update(sentiment=group['display_sentiment'],
+                   outlet=row.get('normalized_outlet') or row.get('outlet',''),
+                   url=group['preferred_editorial_url'])
+        writer.writerow(row)
+    response = Response('\ufeff'+output.getvalue(),mimetype='text/csv')
+    response.headers['Content-Disposition'] = ('attachment' if attachment else 'inline')+'; filename="tricare.csv"'
+    return response
 
 
 @app.route('/tricare/representative',methods=['POST'])

@@ -407,8 +407,9 @@ def review_result(original, result):
     global _context_calls
     cfg = config()
     row = dict(original, **result)
-    if publisher_blacklist_evidence(row):
-        result['relevance_level'] = 'irrelevant'
+    blocked = publisher_blacklist_evidence(row)
+    if blocked or deterministic(row):
+        result['relevance_level'] = 'irrelevant' if blocked else 'incidental'
         return False
     cache = configured_cache()
     try:
