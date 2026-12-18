@@ -156,6 +156,11 @@ class PresentationTests(unittest.TestCase):
             self.assertEqual(client.post('/tricare/representative',json=body,headers={'X-CSRF-Token':token}).status_code,200)
             self.assertEqual(json.loads((self.root/'tricare.representatives.json').read_text())[group['story_id']],body['representative'])
             self.assertEqual(client.post('/tricare/representative',json=dict(story_id=group['story_id'],representative='outside'),headers={'X-CSRF-Token':token}).status_code,400)
+            with patch.dict(os.environ):
+                os.environ.pop('WCS_TRICARE_STORIES',None)
+                self.assertIn(b'data-story=',client.get('/live_view/tricare.csv').data)
+                self.assertIn(b'analyze(null, [',client.get('/view/tricare.csv/links').data)
+                self.assertIn(b'analyze(null, [',client.get('/view/tricare.csv/cards').data)
             with patch.dict(os.environ,{'WCS_TRICARE_STORIES':'0'}):
                 self.assertNotIn(b'data-story=',client.get('/live_view/tricare.csv').data)
 

@@ -22,7 +22,7 @@ app.config['TEMP_UPLOAD_FOLDER'] = TEMP_UPLOAD_FOLDER
 
 @app.context_processor
 def tricare_preview_flag():
-    return {'tricare_story_preview_enabled': os.getenv('WCS_TRICARE_STORIES') == '1',
+    return {'tricare_story_preview_enabled': os.getenv('WCS_TRICARE_STORIES', '1') == '1',
             'grouped_report':None,'clip_rows':None,'interactive':False,'standalone':False,'csrf_token':'','preview_data':{}}
 
 PERSISTENT_UPLOAD_FOLDER = os.getenv('WCS_PERSISTENT_UPLOAD_FOLDER', "/var/uploads")
@@ -157,7 +157,7 @@ def uploads(filename):
 def tricare_stories():
     if not session.get('logged_in'):
         return redirect(url_for('login'))
-    if os.getenv('WCS_TRICARE_STORIES') != '1':
+    if os.getenv('WCS_TRICARE_STORIES', '1') != '1':
         return 'TRICARE story preview is disabled', 404
     path = os.path.join(app.config['TEMP_UPLOAD_FOLDER'], 'tricare.stories.json')
     try:
@@ -178,7 +178,7 @@ def live_view(filename):
 
 
 def load_tricare_groups():
-    if os.getenv('WCS_TRICARE_STORIES') != '1':
+    if os.getenv('WCS_TRICARE_STORIES', '1') != '1':
         return None
     path=Path(app.config['TEMP_UPLOAD_FOLDER'])/'tricare.stories.json'
     if not path.exists():
