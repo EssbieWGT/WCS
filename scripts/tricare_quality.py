@@ -25,7 +25,7 @@ ENTITY = re.compile(r'\b(?:tricare|defense health agency|military health system)
 BLOCK = re.compile(r'access denied|restricted access|automated bots|verify you are human|'
                    r'captcha|subscribe to read|enable javascript|request blocked', re.I)
 ERROR_PAGE = re.compile(r"hmm.*can.t reach this page|sorry[, ]+something went wrong|this page isn.t working|page not found",re.I)
-DENIED_DOMAINS = ('dvidshub.net', 'rlxc.plan.io')
+DENIED_DOMAINS = ('dvidshub.net', 'rlxc.plan.io', 'mccareer.org', 'clearancejobs.com', 'patch.com')
 AGGREGATORS = ('yahoo.com', 'msn.com', 'newsbreak.com')
 
 
@@ -407,6 +407,9 @@ def review_result(original, result):
     global _context_calls
     cfg = config()
     row = dict(original, **result)
+    if publisher_blacklist_evidence(row):
+        result['relevance_level'] = 'irrelevant'
+        return False
     cache = configured_cache()
     try:
         key = digest(json.dumps({k: row.get(k) for k in ('title', 'text', 'description', 'extraction_status')}, sort_keys=True))
