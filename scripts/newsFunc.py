@@ -329,6 +329,9 @@ def parse_article(url: str, html_content: str, row: dict, *, use_newspaper=True,
     """Prefer the existing Newspaper body; recover other bodies before using excerpts."""
     if passive_row(row):
         return local_article(row)
+    if row.get('tricare_quality'):
+        from tricare_quality import extract_result
+        return extract_result(url, html_content, row, checkpoint=checkpoint)
     now = datetime.now().isoformat()
     soup = BeautifulSoup(html_content or "", "html.parser")
     metadata = _page_metadata(soup, url)

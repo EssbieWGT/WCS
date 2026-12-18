@@ -23,7 +23,9 @@ def work_path(relative):
 def sources():
     cfg = config()
     expanded = cfg.get('feeds_enabled', False)
-    rows = [{'url': url, 'provenance': cfg.get('state_dir')} for url in (FEEDS if expanded else FEEDS[:1])]
+    labels = ['Google Alerts – TRICARE', 'Google Alerts – DHA', 'Google Alerts – MHS']
+    rows = [{'url': url, 'name': labels[i], 'provenance': cfg.get('state_dir')}
+            for i, url in enumerate(FEEDS if expanded else FEEDS[:1])]
     if cfg.get('gmail_enabled'):
         rows.append({'kind': 'criticalmention', 'config': cfg,
                      'provenance': cfg['state_dir'], 'url': 'criticalmention:gmail'})
@@ -31,6 +33,11 @@ def sources():
         for row in rows:
             row['tricare_screening'] = screening_path(cfg)
             row['screening_policy'] = screening_policy(cfg)
+    if cfg.get('quality_pipeline', False):
+        for row in rows:
+            row['tricare_quality'] = True
+            if row.get('kind') == 'criticalmention':
+                row['name'] = 'Critical Mention'
     return rows
 
 def screening_path(cfg):
@@ -93,6 +100,12 @@ def record_sources(rows, source, archive, queue):
     from email_safety import restricted_url
     from mention_identity import features, match, BROADCAST
     with Store(source['provenance']) as store:
+        if source.get('tricare_quality'):
+            # Grouping belongs to the presentation sidecar, never publication identity.
+            for row in rows:
+                original = row.get('original_url') or row.get('link') or row.get('url')
+                store.observe(original, source['url'], row)
+            return rows
         known = {}
         if not hasattr(queue, 'mention_candidates'):
             candidates = []

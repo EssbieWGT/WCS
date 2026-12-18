@@ -254,7 +254,7 @@ class IngestionTests(unittest.TestCase):
                 on_decision(row, 'accepted')
         kwargs = dict(archive=str(root/'masterdata/tricare.csv'), data=str(root/'data/tricare.csv'),
                       uploads=str(root/'uploads/tricare.csv'), timestamps=str(root/'timestamps/tricareTS.json'),
-                      sources=lambda: [source, cm_source], classifier=accept, sentiment=True)
+                      sources=lambda: [source, cm_source], classifier=accept, sentiment=True, days=365)
         with patch.object(updates.gf, 'get_multi_feed', side_effect=lambda _: [dict(rows[0])]), \
              patch.object(updates.gf, 'filter_entries_by_link', side_effect=lambda items: items), \
              patch.object(cm, 'collect', side_effect=lambda _: [dict(r) for r in rows]), \

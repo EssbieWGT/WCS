@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>TRICARE story review</title>
+<style>body{font:16px system-ui;max-width:1050px;margin:2rem auto;padding:0 1rem}article{border-bottom:1px solid #ccc;padding:1rem 0}summary{cursor:pointer}li{margin:.5rem 0}.evidence{color:#555}</style>
+<body><a href="/main">Clips home</a> · <a href="/live_view/tricare.csv">All publication records</a>
+<h1>TRICARE story review</h1>
+<p>{{ report.clusters|length }} proposed stories. Underlying publication and broadcast records remain available below. Airing estimates are provisional.</p>
+{% for group in report.clusters %}
+{% set representative = report.records[group.representative] %}
+<article><h2>{{ representative.title }}</h2>
+<p>{{ representative.outlet }} · {{ representative.published }} · {{ group.publication_copies }} publications · {{ group.broadcast_clips }} broadcast clips · {{ group.stations }} stations</p>
+{% if group.broadcast_clips %}<p>Estimated airings: {{ group.estimated_airings }} (bounds {{ group.airing_lower_bound }}–{{ group.airing_upper_bound }}). {{ group.airing_note }}</p>{% endif %}
+{% if group.sentiment_conflict %}<p>Sentiment differs across these records; editorial review needed.</p>{% endif %}
+<p>{{ representative.description }}</p>
+<details><summary>Show {{ group.members|length }} underlying records and matching evidence</summary>
+<ul>{% for index in group.members %}{% set row = report.records[index] %}
+<li>{{ row.outlet }}: {{ row.title }} · {{ row.published }} · {{ row.market }} · sentiment {{ row.sentiment }}
+{% if row.url.startswith('https://') or row.url.startswith('http://') %}<a href="{{ row.url }}" target="_blank" rel="noopener noreferrer">Original record</a>{% endif %}
+<p class="evidence">{{ row.extraction_status }} · {{ report.decisions[index].level }}: {{ report.decisions[index].reason }}</p>
+<details><summary>Delivered text</summary><p>{{ row.text }}</p></details></li>
+{% endfor %}</ul>
+<pre>{{ group.evidence|tojson(indent=2) }}</pre></details></article>
+{% endfor %}
+<details><summary>Excluded records</summary><ul>{% for decision in report.decisions %}{% if not decision.retain %}<li>{{ report.records[loop.index0].title }} — {{ decision.reason }}: {{ decision.evidence }}</li>{% endif %}{% endfor %}</ul></details>
+<details><summary>Uncertain matches</summary><pre>{{ report.uncertain_matches|tojson(indent=2) }}</pre></details>
+</body></html>

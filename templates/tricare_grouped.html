@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live View - TRICARE</title>
+<link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.4.1/css/bootstrap.min.css">
+<link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+<style>.coverage summary{cursor:pointer}.coverage{margin-top:10px}.coverage table{margin-top:10px}.representative{margin-top:10px}.representative select{max-width:100%}</style>
+</head><body>
+{% if interactive %}<div class="nav-header"><a href="{{ url_for('main_page') }}" class="btn btn-primary">Home</a> <a href="{{ url_for('logout') }}" class="btn btn-danger">Logout</a></div><hr>{% endif %}
+<div class="container">
+<h2 class="mt-4">TRICARE</h2>
+<p id="localDate" style="margin-bottom:0">Last Updated: Unavailable</p>
+<p id="storyStats" style="margin-top:0"></p>
+<div id="previewContainer">
+{% for group in report.clusters %}{% set row = report.records[group.representative] %}
+<article class="preview-card" data-story="{{ group.story_id }}" data-published="{{ row.published }}">
+{% if group.display_sentiment|string in ['1','1.0'] %}<span class="name-tag tag sentiment-positive">Positive</span>{% elif group.display_sentiment|string in ['-1','-1.0'] %}<span class="name-tag tag sentiment-negative">Negative</span>{% elif group.display_sentiment|string in ['0','0.0'] %}<span class="name-tag tag sentiment-neutral">Neutral</span>{% else %}<span class="name-tag tag">Pending</span>{% endif %}
+<div class="preview-content"><div class="preview-text"><p><b>{{ row.normalized_outlet or row.outlet }}</b></p>
+<h3>{% if group.preferred_editorial_url %}<a href="{{ group.preferred_editorial_url }}" target="_blank" rel="noopener noreferrer">{{ row.title }}</a>{% else %}{{ row.title }}{% endif %}</h3>
+<p class="story-description">{{ row.description }}</p><p>Published: <time>{{ row.published }}</time></p>
+</div><div class="preview-image-container">{% if row.image %}<img src="{{ row.image }}" alt="Article Image" class="preview-image" onerror="this.style.display='none'">{% endif %}</div></div>
+{% if group.members|length > 1 %}<details class="coverage"><summary>{{ group.publication_copies }} online publication{% if group.publication_copies != 1 %}s{% endif %}{% if group.broadcast_clips %} · ~{{ group.estimated_airings }} broadcast airings · {{ group.stations }} stations{% endif %}</summary>
+<div style="max-height:24rem;overflow:auto"><table><thead><tr><th>Outlet</th><th>Published / aired</th><th>Market</th><th>Link</th></tr></thead><tbody>
+{% for child in group.children %}<tr><td>{{ child.outlet }}</td><td><time>{{ child.published }}</time></td><td>{{ child.market }}</td><td>{% if child.url %}<a href="{{ child.url }}" target="_blank" rel="noopener noreferrer">Publisher</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% if group.broadcast_clips %}<p class="muted">Airings are estimates; clips from the same station within eight minutes are treated as one episode.</p>{% endif %}
+</details>
+{% if interactive or standalone %}<form class="representative" data-story="{{ group.story_id }}"><label>Representative <select name="representative">{% for child in group.children %}<option value="{{ child.key }}" {% if child.key==group.representative_key %}selected{% endif %}>{{ child.outlet }} · {{ child.published }}</option>{% endfor %}</select></label> <button>Use selected article</button><span class="status" role="status"></span></form>{% endif %}{% endif %}
+</article>{% endfor %}</div>
+{% if standalone %}<p class="muted">Offline preview: representative choices apply in this browser tab. Use the running development Clips interface to save editorial preferences.</p>{% endif %}
+</div>
+<script>
+const cards=Array.from(document.querySelectorAll('article.preview-card'));
+const now=new Date(), yesterday=new Date(now);yesterday.setDate(yesterday.getDate()-1);
+const sections=[[],[],[]];let pastHour=0;
+cards.forEach(card=>{const date=new Date(card.dataset.published.replace(' ','T'));if(date>=new Date(now.getTime()-3600000))pastHour++;sections[date.toDateString()===now.toDateString()?0:date.toDateString()===yesterday.toDateString()?1:2].push(card);});
+const container=document.getElementById('previewContainer');
+["Today's Stories","Yesterday's Stories","Earlier"].forEach((title,i)=>{if(!sections[i].length)return;const heading=document.createElement('h2');heading.className='section-header';heading.textContent=title;container.append(heading);sections[i].forEach(card=>container.append(card));});
+document.getElementById('storyStats').textContent=`Past Hour: ${pastHour} | Today: ${sections[0].length} | Yesterday: ${sections[1].length}`;
+{% if interactive %}
+fetch({{ url_for('uploads',filename='allts.json')|tojson }}).then(response=>response.ok?response.json():[]).then(values=>{if(values.length){const date=new Date(values[values.length-1]);if(!isNaN(date))document.getElementById('localDate').textContent='Last Updated: '+date.toLocaleString();}}).catch(()=>{});
+{% endif %}
+
+document.querySelectorAll('time').forEach(el=>{const date=new Date(el.textContent.replace(' ','T'));if(!isNaN(date))el.textContent=date.toLocaleString();});
+document.querySelectorAll('form.representative').forEach(form=>form.addEventListener('submit',async event=>{
+event.preventDefault();const status=form.querySelector('.status');
+{% if interactive %}
+try {const response=await fetch('/tricare/representative',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':{{ csrf_token|default('')|tojson }}},body:JSON.stringify({story_id:form.dataset.story,representative:form.elements.representative.value})});if(!response.ok)throw Error('Sign in or reload this page to save.');location.reload();}catch(error){status.textContent=error.message;}
+{% else %}
+const report={{ preview_data|default({})|tojson }};const group=report.clusters.find(g=>g.story_id===form.dataset.story);const child=group.children.find(c=>c.key===form.elements.representative.value);const record=report.records.find(r=>r._display_key===child.key);if(record){const card=form.closest('article');card.querySelector('h3').textContent=record.title;card.querySelector('p b').textContent=child.outlet;card.querySelector('.story-description').textContent=record.description;card.querySelector('.tag').textContent=({'1':'Positive','1.0':'Positive','-1':'Negative','-1.0':'Negative','0':'Neutral','0.0':'Neutral'})[String(record.sentiment)]||'Pending';const tag=card.querySelector('.tag');tag.className='name-tag tag '+(({'1':'sentiment-positive','1.0':'sentiment-positive','-1':'sentiment-negative','-1.0':'sentiment-negative','0':'sentiment-neutral','0.0':'sentiment-neutral'})[String(record.sentiment)]||'');status.textContent=' Preview updated';}
+{% endif %}
+}));
+</script></body></html>

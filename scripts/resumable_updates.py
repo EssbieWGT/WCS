@@ -35,6 +35,11 @@ def flush_queue(queue, *, record_empty=False):
             exported = gf.pd.read_csv(outputs["uploads"])
             aligned = exported.drop(columns=["id"]).merge(companies[["name", "id"]], on="name", how="inner")
             write_csv_atomic(gf.reorder_dataframe_columns(aligned), outputs["uploads"])
+        if Path(outputs['archive']).name.lower() == 'tricare.csv':
+            from tricare_sources import config
+            if config().get('quality_pipeline', False):
+                from tricare_quality import export_stories
+                export_stories(outputs['data'], outputs['uploads'])
     if completed or provisional or record_empty:
         gf.append_to_json_file(outputs["timestamps"], {
             "timestamp": datetime.now().isoformat(), "entries": len(completed),
@@ -97,10 +102,17 @@ def _collect(queue, source, *, always_accept=None):
         mode = "ready"
     else:
         rows = gf.get_multi_feed(gf.pd.DataFrame([source]))
-        filtered_links = {row.get("link") for row in gf.filter_entries_by_link(rows)}
-        rows = [row for row in rows if row.get("link") in filtered_links
-                or (always_accept and always_accept(row))]
+        if not source.get('tricare_quality'):
+            filtered_links = {row.get("link") for row in gf.filter_entries_by_link(rows)}
+            rows = [row for row in rows if row.get("link") in filtered_links
+                    or (always_accept and always_accept(row))]
         mode = source.get("mode", "article")
+    if source.get('tricare_quality'):
+        for row in rows:
+            row['name'] = source.get('name') or row.get('name', '')
+            row.setdefault('original_url', row.get('link') or row.get('url', ''))
+            row['firstEyes'] = row.get('firstEyes') or datetime.now().isoformat()
+            row['tricare_quality'] = True
     outputs = queue.state["outputs"]
     # Read each large archive's URL column once per process, rather than once
     # per feed. Queue membership below also removes duplicates across feeds.
@@ -108,7 +120,7 @@ def _collect(queue, source, *, always_accept=None):
         queue.known_urls = set()
         if Path(outputs["archive"]).exists():
             queue.known_urls.update(gf.pd.read_csv(outputs["archive"], usecols=["url"])["url"].dropna())
-        if outputs.get("rejects") and Path(outputs["rejects"]).exists():
+        if not source.get('tricare_quality') and outputs.get("rejects") and Path(outputs["rejects"]).exists():
             rejected = gf.read_rejection_history(outputs["rejects"])
             queue.known_urls.update(
                 link for link in rejected["link"].dropna()
@@ -126,7 +138,10 @@ def _collect(queue, source, *, always_accept=None):
             return
     import logging
     collected = len(rows)
-    if source.get('tricare_screening'):
+    if source.get('tricare_quality'):
+        from tricare_quality import preflight
+        rows = preflight(rows)
+    elif source.get('tricare_screening'):
         from tricare_sources import config as tricare_config
         from tricare_screening import screen, VERSION
         if tricare_config().get('commercial_screening', True):
@@ -134,6 +149,12 @@ def _collect(queue, source, *, always_accept=None):
     rows = [row for row in rows if row.get("link") not in queue.known_urls]
     before = len(queue.state["items"])
     queue.add(rows, mode)
+    if source.get('tricare_quality'):
+        # Extract before judging context. Legacy queues and other clients keep their stages.
+        for item in queue.state['items']:
+            if item['row'].get('tricare_quality') and item['stage'] == 'review':
+                item['stage'] = 'article'
+        queue.save()
     added = len(queue.state["items"]) - before
     logging.info("Source %s: mentions=%d queued=%d duplicates_or_cached=%d",
                  source.get("url", kind), collected, added, collected - added)
@@ -141,7 +162,7 @@ def _collect(queue, source, *, always_accept=None):
 
 def _articles(queue):
     for item in queue.state["items"]:
-        if item["stage"] not in ("article", "sentiment"):
+        if item["stage"] not in ("article", "sentiment", "quality_review"):
             continue
         if should_pause():
             break
@@ -159,14 +180,32 @@ def _articles(queue):
                 queue.save()
                 result = nf.process_articles([item["row"]], checkpoint_path=queue.attempt_path)[0]
             item["result"] = result
+            if item['row'].get('tricare_quality'):
+                result['tricare_quality'] = True
+                result['name'] = item['row'].get('name', '')
             item["stage"] = "sentiment" if queue.state["outputs"].get("sentiment") else "done"
+            if item['row'].get('tricare_quality'):
+                item['stage'] = 'quality_review'
             queue.state.pop("active_url", None)
             queue.save()
             queue.attempt_path.unlink(missing_ok=True)
+        if item['stage'] == 'quality_review' and not should_pause():
+            from tricare_quality import review_result
+            if not review_result(item['row'], item['result']):
+                item['stage'] = 'rejected'
+                queue.save()
+                continue
+            item['stage'] = 'sentiment' if queue.state['outputs'].get('sentiment') else 'done'
+            queue.save()
         if item["stage"] == "sentiment" and not should_pause():
             import aiFunc as ai
             result = item["result"]
-            result["sentiment"] = ai.tricare_sentiment_analysis([result])[0]
+            if item['row'].get('tricare_quality'):
+                # Classify the chosen story representative during sidecar export only.
+                # Saved per-record historical scores remain untouched.
+                result.setdefault('sentiment', '')
+            else:
+                result["sentiment"] = ai.tricare_sentiment_analysis([result])[0]
             item["stage"] = "done"
             queue.save()
 

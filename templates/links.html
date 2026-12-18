@@ -102,9 +102,13 @@
 
 
         // load the data
-        d3.queue()
+        {% if clip_rows is not none %}
+analyze(null, {{ clip_rows|tojson }});
+{% else %}
+d3.queue()
             .defer(d3.csv, "{{ url_for('uploads', filename=filename[:-4].lower() + 'view.csv' ) }}")
             .await(analyze);
+{% endif %}
 
         function analyze(error, article) {
             d3.select('#current').classed('loading-indicator', false).text(""); // Clear loading indicator

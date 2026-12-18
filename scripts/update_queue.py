@@ -98,6 +98,8 @@ class UpdateQueue:
                 if item["row"]["link"] == active and item["stage"] == "article":
                     item["result"] = result
                     item["stage"] = "sentiment" if self.state["outputs"].get("sentiment") else "done"
+                    if item['row'].get('tricare_quality'):
+                        item['stage'] = 'quality_review'
             self.state.pop("active_url", None)
             self.save()
             self.attempt_path.unlink()

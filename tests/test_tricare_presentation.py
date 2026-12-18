@@ -1,0 +1,163 @@
+import copy
+import csv
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock,patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts'))
+sys.path.insert(0,str(ROOT))
+from bs4 import BeautifulSoup
+import tricare_quality as quality
+from tricare_presentation import present,publication_key,rank,usable_link
+from test_tricare_quality import row,TEXT
+
+
+class PresentationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+        with patch.dict(os.environ,{'WCS_PERSISTENT_UPLOAD_FOLDER':str(self.root/'editorial')}):
+            import app
+        self.app=app
+
+    def test_publisher_labels_reconcile_without_tracking_resolution(self):
+        for outlet in ('dvidshub.net','WWW.DVIDSHUB.NET','x.dvidshub.net','rlxc.plan.io','sub.rlxc.plan.io'):
+            decision=quality.relevance(row(url='https://ct.sendgrid.net/opaque',outlet=outlet))
+            self.assertFalse(decision['retain'])
+            self.assertTrue(decision['evidence'].startswith('outlet:'))
+        for outlet in ('dvidshub.net.example.org','DVIDS mentioned by a newspaper','rlxc.plan.io.evil.test'):
+            self.assertTrue(quality.relevance(row(outlet=outlet))['retain'])
+
+    def test_ranking_prefers_npr_and_publisher_family_without_origin_claim(self):
+        items=[row(outlet='WXYZ-FM',url='https://ct.sendgrid.net/a',text=TEXT*2),row(outlet='NPR',url='https://npr.org/story'),row(outlet='Yahoo News',url='https://yahoo.com/story')]
+        report=quality.analyze(items)
+        group=max(report['clusters'],key=lambda g:len(g['members']))
+        self.assertEqual(report['records'][group['representative']]['outlet'],'NPR')
+        self.assertFalse(any(rank(i,[])[0] for i in items))
+        self.assertGreater(rank(row(outlet='Military Times'),__import__('tricare_presentation').priorities()),rank(row(outlet='Yahoo News'),__import__('tricare_presentation').priorities()))
+
+    def test_verified_origin_and_dma_are_evidence_based(self):
+        verified=row(verified_origin=dict(verified=True,domain='publisher.test',evidence='Explicit publisher metadata'))
+        self.assertGreater(rank(verified,[]),rank(row(),[]))
+        self.assertFalse(rank(row(verified_origin=dict(verified=True,domain='other.test',evidence='Mismatch')),[])[0])
+        self.assertGreater(rank(row(market='City DMA: 2'),[]),rank(row(market='Town DMA: 147'),[]))
+        self.assertEqual(rank(row(market='USA'),[]),rank(row(market='Unknown'),[]))
+
+    def test_time_only_airing_metadata_cannot_replace_normalized_publication_time(self):
+        sample=row(content_start='9:44 PM EST',published='2026-12-18T02:44:00+00:00')
+        self.assertEqual(quality.timestamp(sample).isoformat(),'2026-12-18T02:44:00+00:00')
+        self.assertIsNone(quality.timestamp(row(published='',content_start='9:44 PM EST')))
+
+    def test_anchor_and_equal_rank_representative_do_not_move_on_new_copies(self):
+        original=row(sentiment=-1)
+        first=quality.analyze([original])
+        new=row(url='https://another.test/story',published='2026-12-18T09:00:00+00:00',sentiment=0)
+        second=quality.analyze([new,original],previous=first)
+        a,b=first['clusters'][0],second['clusters'][0]
+        self.assertEqual(a['anchor_key'],b['anchor_key'])
+        self.assertEqual(a['story_id'],b['story_id'])
+        self.assertEqual(a['representative_key'],b['representative_key'])
+
+    def test_manual_selection_does_not_change_anchor_or_rewrite_record_scores(self):
+        items=[row(sentiment=-1),row(url='https://other.test/story',sentiment=0)]
+        first=quality.analyze(items)
+        key=first['clusters'][0]['story_id']
+        second=quality.analyze(items,previous=first,overrides={key:publication_key(items[1])})
+        group=second['clusters'][0]
+        self.assertEqual(group['representative'],1)
+        self.assertEqual(group['anchor_key'],first['clusters'][0]['anchor_key'])
+        self.assertEqual(group['display_sentiment'],0)
+        self.assertEqual([r['sentiment'] for r in second['records']],[-1,0])
+
+    def test_only_new_canonical_content_invokes_sentiment(self):
+        items=[row(sentiment=''),row(url='https://other.test/story',sentiment='')]
+        first=quality.analyze(items)
+        classify=Mock(return_value=-1)
+        present(first,classifier=classify)
+        self.assertEqual(classify.call_count,1)
+        second=quality.analyze(items,previous=first)
+        present(second,previous=first,classifier=classify)
+        self.assertEqual(classify.call_count,1)
+        group=second['clusters'][0]
+        present(second,previous=first,overrides={group['story_id']:publication_key(items[1])},classifier=classify)
+        self.assertEqual(classify.call_count,1)
+        self.assertEqual(second['clusters'][0]['display_sentiment'],-1)
+
+    def test_unverified_and_opaque_links_are_not_displayed(self):
+        self.assertEqual(usable_link(row(url='https://ct.sendgrid.net/token')),'')
+        self.assertEqual(usable_link(row(url='https://publisher.test/a',error='Y')),'')
+        self.assertEqual(usable_link(row(url='javascript:alert(1)')),'')
+        self.assertEqual(usable_link(row()),'https://publisher.test/story')
+
+    def test_failed_extraction_preserves_the_alert_headline(self):
+        import tricare_sources
+        with patch.object(tricare_sources,'config',return_value=dict(work_root=str(self.root))):
+            result=quality.extract_result('https://publisher.test/a','<h1>Hmmm cannot reach this page</h1>',row(title='Important TRICARE headline'))
+            self.assertEqual(result['title'],'Important TRICARE headline')
+
+    def test_legacy_csv_keeps_metadata_in_private_sidecar(self):
+        import tricare_sources
+        from getFunc import process_csv
+        for folder in ('masterdata','data','uploads'):(self.root/folder).mkdir()
+        item=row(extraction_status='primary_article',sentiment=-1,firstEyes='2026-12-18T10:00:00',description='TRICARE coverage',image='')
+        with patch.object(tricare_sources,'config',return_value=dict(work_root=str(self.root),quality_pipeline=True)):
+            quality.preflight([item])
+            process_csv(str(self.root/'masterdata/tricare.csv'),[item],str(self.root/'data/tricare.csv'),str(self.root/'uploads/tricare.csv'),dayNumber=365,raise_errors=True)
+            quality.export_stories(self.root/'data/tricare.csv',self.root/'uploads/tricare.csv')
+        report=json.loads((self.root/'uploads/tricare.stories.json').read_text(encoding='utf-8'))
+        self.assertEqual(report['records'][0]['extraction_status'],'primary_article')
+        with (self.root/'uploads/tricare.csv').open(encoding='utf-8-sig',newline='') as stream:
+            self.assertEqual(len(next(csv.reader(stream))),17)
+
+    def test_existing_clips_and_selection_routes_group_with_minimal_children(self):
+        items=[row(sentiment=-1),row(url='https://ct.sendgrid.net/PRIVATE',outlet='Another publisher',text=TEXT+' CHILD_SECRET_TEXT',sentiment=1)]
+        report=quality.analyze(items)
+        (self.root/'tricare.stories.json').write_text(json.dumps(report),encoding='utf-8')
+        with (self.root/'tricareview.csv').open('w',newline='') as stream:
+            writer=csv.DictWriter(stream,fieldnames=['url','category','categoryorder','articleorder'])
+            writer.writeheader();writer.writerow(dict(url=items[1]['url'],category='Existing editorial category',categoryorder=1,articleorder=1))
+        with patch.dict(self.app.app.config,{'SECRET_KEY':'test','TESTING':True,'TEMP_UPLOAD_FOLDER':str(self.root),'PERSISTENT_UPLOAD_FOLDER':str(self.root)}),patch.dict(os.environ,{'WCS_TRICARE_STORIES':'1'}):
+            client=self.app.app.test_client()
+            with client.session_transaction() as session: session['logged_in']=True
+            html=client.get('/live_view/tricare.csv').data
+            soup=BeautifulSoup(html,'html.parser')
+            self.assertEqual(len(soup.select('article.preview-card')),1)
+            self.assertEqual(len(soup.select('.preview-content .preview-text h3')),1)
+            self.assertEqual(len(soup.select('.name-tag.sentiment-negative')),1)
+            self.assertTrue(soup.select('#localDate'))
+            self.assertTrue(soup.select('#storyStats'))
+            self.assertEqual(len(soup.select('.nav-header a')),2)
+            self.assertEqual(len(soup.select('tbody tr')),2)
+            self.assertNotIn(b'CHILD_SECRET_TEXT',html)
+            self.assertNotIn(b'PRIVATE',html)
+            self.assertEqual(len(soup.select('.tag')),1)
+            for option in ('cards','links'):
+                clip_html=client.get('/view/tricare.csv/'+option).text
+                self.assertIn('Existing editorial category',clip_html)
+                self.assertNotIn('<details',clip_html)
+                self.assertNotIn('CHILD_SECRET_TEXT',clip_html)
+                self.assertNotIn('PRIVATE',clip_html)
+                import re
+                rows=json.loads(re.search(r'analyze\(null, (.*)\);',clip_html)[1])
+                self.assertEqual(len(rows),1)
+                self.assertEqual(rows[0]['title'],report['records'][report['clusters'][0]['representative']]['title'])
+                self.assertNotIn('text',rows[0])
+            self.assertTrue(soup.select('.tag.sentiment-negative'))
+            group=report['clusters'][0]
+            body=dict(story_id=group['story_id'],representative=publication_key(items[1]))
+            self.assertEqual(client.post('/tricare/representative',json=body).status_code,403)
+            with client.session_transaction() as session: token=session['tricare_csrf']
+            self.assertEqual(client.post('/tricare/representative',json=body,headers={'X-CSRF-Token':token}).status_code,200)
+            self.assertEqual(json.loads((self.root/'tricare.representatives.json').read_text())[group['story_id']],body['representative'])
+            self.assertEqual(client.post('/tricare/representative',json=dict(story_id=group['story_id'],representative='outside'),headers={'X-CSRF-Token':token}).status_code,400)
+            with patch.dict(os.environ,{'WCS_TRICARE_STORIES':'0'}):
+                self.assertNotIn(b'data-story=',client.get('/live_view/tricare.csv').data)
+
+
+if __name__=='__main__':unittest.main()

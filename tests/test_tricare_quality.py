@@ -1,0 +1,155 @@
+import csv
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
+import tricare_quality as quality
+import tricare_sources as sources
+import resumable_updates as updates
+from update_queue import UpdateQueue
+
+
+TEXT = ' '.join('A reporter describes patient number %s facing a distinct administrative decision about treatment coverage.' % i for i in range(20))
+
+
+def row(**kw):
+    return dict(dict(title='TRICARE coverage decisions', text=TEXT, url='https://publisher.test/story',
+                     link='https://publisher.test/story', published='2026-12-18T10:00:00+00:00',
+                     authors='Jane Reporter', outlet='Publisher', error='N'), **kw)
+
+
+class QualityTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        config = patch.object(sources, 'config', return_value=dict(work_root=str(self.root), quality_pipeline=True, quality_context_llm=False))
+        config.start()
+        self.addCleanup(config.stop)
+
+    def test_domain_boundaries_and_uncertain_recall(self):
+        for url in ('https://dvidshub.net/a','https://x.dvidshub.net/a','https://rlxc.plan.io/x'):
+            self.assertFalse(quality.relevance(row(url=url))['retain'])
+        for url in ('https://dvidshub.net.evil.test/a','https://example.test/dvidshub.net'):
+            self.assertTrue(quality.relevance(row(url=url))['retain'])
+        decision = quality.relevance(row(title='Unclear item',text='Access denied. Automated bots are blocked.',description='Potential coverage issue'))
+        self.assertTrue(decision['retain'])
+        self.assertEqual(decision['level'],'insufficient_evidence')
+
+    def test_primary_extraction_excludes_surrounding_entity(self):
+        html = '<nav>TRICARE news</nav><h1>City budget</h1><article><p>' + TEXT + '</p><aside>Defense Health Agency</aside><div class="related-stories">Military Health System</div></article>'
+        result = quality.isolate_html(html)
+        self.assertEqual(result['extraction_status'],'primary_article')
+        self.assertFalse(quality.ENTITY.search(result['text']))
+        self.assertEqual(result['title'],'City budget')
+        blocked = quality.isolate_html('<h1>Access denied</h1><p>Automated bots are blocked.</p>')
+        self.assertEqual(blocked['text'],'')
+
+    def test_syndication_never_merges_on_topic_or_headline_alone(self):
+        original = row()
+        syndicated = row(url='https://yahoo.com/story',outlet='Yahoo')
+        unrelated = row(text='An independent investigation of TRICARE claims and coverage. '*30,authors='Other Reporter')
+        old = row(published='2025-12-18T10:00:00+00:00')
+        self.assertTrue(quality.similarity(original,syndicated)[0])
+        self.assertFalse(quality.similarity(original,unrelated)[0])
+        self.assertFalse(quality.similarity(original,old)[0])
+        report=quality.analyze([original,syndicated,unrelated])
+        self.assertEqual(len(report['clusters']),2)
+        self.assertEqual(len(report['records']),3)
+
+    def test_clips_and_rebroadcasts_remain_distinct_records(self):
+        clips=[row(outlet='KABC-FM',published=t,text=' '.join(TEXT.split()[20:120])) for t in
+               ('2026-12-18T10:00:00+00:00','2026-12-18T10:02:00+00:00','2026-12-18T12:00:00+00:00')]
+        report=quality.analyze([row()]+clips)
+        group=report['clusters'][0]
+        self.assertEqual(group['broadcast_clips'],3)
+        self.assertEqual(group['estimated_airings'],2)
+        self.assertEqual(group['publication_copies'],1)
+
+    def test_passive_links_cannot_enter_html_extraction(self):
+        result=quality.extract_result('https://ct.sendgrid.net/opaque', '<article>DO NOT USE</article>',row(name='Critical Mention',text='Delivered text'))
+        self.assertEqual(result['text'],'Delivered text')
+        self.assertEqual(result['image'],'')
+
+    def test_discoveries_and_exclusions_preserved_and_cache_reuses_sentiment(self):
+        incoming=[row(name='Google Alerts – TRICARE'),row(name='Google Alerts – DHA'),row(url='https://dvidshub.net/x')]
+        self.assertEqual(len(quality.preflight(incoming)),2)
+        cache=quality.configured_cache()
+        self.addCleanup(cache.close)
+        self.assertEqual(cache.db.execute('SELECT COUNT(*) FROM records').fetchone()[0],3)
+        self.assertEqual(cache.db.execute('SELECT COUNT(*) FROM sources').fetchone()[0],2)
+        classifier=Mock(return_value=[-1])
+        self.assertEqual(quality.cached_sentiment(row(),classifier),-1)
+        self.assertEqual(quality.cached_sentiment(row(title='Edited title'),classifier),-1)
+        self.assertEqual(classifier.call_count,1)
+        quality.cached_sentiment(row(text=TEXT+' A meaningful change.'),classifier)
+        self.assertEqual(classifier.call_count,2)
+
+    def test_collection_bypasses_old_rejection_and_extracts_before_context(self):
+        archive=self.root/'masterdata/tricare.csv'
+        archive.parent.mkdir()
+        rejects=self.root/'masterdata/rejects.csv'
+        rejects.write_text('link,date\nhttps://publisher.test/story,2026-12-18\n')
+        outputs=dict(archive=str(archive),rejects=str(rejects),sentiment=True)
+        queue=UpdateQueue(self.root/'pending.json',outputs)
+        source=dict(url='https://feed.test',tricare_quality=True,name='Google Alerts – DHA',mode='ready')
+        with patch.object(updates.gf,'get_multi_feed',return_value=[row()]), patch.object(updates.gf,'filter_entries_by_link',side_effect=AssertionError('Legacy exclusion must not run')):
+            updates._collect(queue,source)
+        self.assertEqual(queue.state['items'][0]['stage'],'article')
+        self.assertEqual(queue.state['items'][0]['row']['name'],'Google Alerts – DHA')
+        with patch('aiFunc.tricare_sentiment_analysis',return_value=[0]):
+            updates._articles(queue)
+        self.assertEqual(queue.state['items'][0]['stage'],'done')
+
+    def test_context_model_cannot_exclude_missing_text_and_failures_retain(self):
+        cfg=dict(work_root=str(self.root),quality_pipeline=True,quality_context_llm=True)
+        candidate=row(title='Unknown article',text='Access denied',description='Delivered military health evidence')
+        client=Mock()
+        client.generate.return_value={'response':json.dumps(dict(level='irrelevant',evidence='Delivered military health evidence'))}
+        with patch.object(sources,'config',return_value=cfg),patch('ollama.Client',return_value=client):
+            self.assertTrue(quality.review_result(candidate,candidate.copy()))
+        self.assertEqual(client.generate.call_count,1)
+
+    def test_grouped_preview_requires_login_and_feature_flag_and_escapes_content(self):
+        import os
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+        with patch.dict(os.environ,{'WCS_PERSISTENT_UPLOAD_FOLDER':str(self.root/'editorial')}):
+            import app as application
+        report=quality.analyze([row(title='<script>alert(1)</script>')])
+        (self.root/'tricare.stories.json').write_text(json.dumps(report),encoding='utf-8')
+        with patch.dict(application.app.config,{'SECRET_KEY':'test','TESTING':True,'TEMP_UPLOAD_FOLDER':str(self.root)}):
+            client=application.app.test_client()
+            self.assertEqual(client.get('/tricare/stories').status_code,302)
+            with client.session_transaction() as session:
+                session['logged_in']=True
+            with patch.dict(os.environ,{'WCS_TRICARE_STORIES':'0'}):
+                self.assertEqual(client.get('/tricare/stories').status_code,404)
+            with patch.dict(os.environ,{'WCS_TRICARE_STORIES':'1'}):
+                response=client.get('/tricare/stories')
+                self.assertEqual(response.status_code,200)
+                self.assertNotIn(b'<script>alert(1)</script>',response.data)
+
+    def test_quality_observations_do_not_rewrite_publication_urls(self):
+        rows=[row(url='https://first.test/a',link='https://first.test/a'), row(url='https://second.test/a',link='https://second.test/a')]
+        source=dict(provenance=str(self.root/'state'),url='feed',tricare_quality=True)
+        result=sources.record_sources(rows,source,'unused.csv',None)
+        self.assertEqual([r['link'] for r in result],['https://first.test/a','https://second.test/a'])
+
+    def test_deadline_after_extraction_cannot_export_before_quality_review(self):
+        queue=UpdateQueue(self.root/'pending.json',dict(sentiment=True))
+        queue.add([row(tricare_quality=True)],'ready')
+        queue.state['items'][0]['stage']='article'
+        with patch.object(updates,'should_pause',side_effect=[False,True,True]):
+            updates._articles(queue)
+        self.assertEqual(queue.state['items'][0]['stage'],'quality_review')
+        with patch.object(updates,'should_pause',return_value=False),patch('aiFunc.tricare_sentiment_analysis',return_value=[0]):
+            updates._articles(queue)
+        self.assertEqual(queue.state['items'][0]['stage'],'done')
+
+
+if __name__ == '__main__':
+    unittest.main()
