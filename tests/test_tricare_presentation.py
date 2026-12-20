@@ -36,18 +36,36 @@ class PresentationTests(unittest.TestCase):
 
     def test_groups_and_children_sort_by_publication_time_without_ungrouping(self):
         newest=row(title='TRICARE newest',outlet='NPR',url='https://npr.org/new',text=TEXT,published='2026-12-19T13:00:00-05:00')
-        copy_row=dict(newest,outlet='Yahoo News',url='https://yahoo.com/copy',published='2026-12-19T21:00:00+00:00')
+        copy_row=dict(newest,outlet='Yahoo News',url='https://yahoo.com/copy',published='2026-12-18T20:00:00+00:00')
         items=[row(title='TRICARE older',url='https://older.test/a',text='echo foxtrot golf hotel '*60,published='2026-12-18T22:00:00+00:00'),
                row(title='TRICARE unknown',url='https://unknown.test/a',text='india juliet kilo lima '*60,published='invalid'),
                row(title='TRICARE next',url='https://next.test/a',text='mike november oscar papa '*60,published='2026-12-19T17:30:00+00:00'),copy_row,newest]
         report=quality.analyze(items)
-        self.assertEqual([report['records'][g['representative']]['title'] for g in report['clusters']],['TRICARE newest','TRICARE next','TRICARE older','TRICARE unknown'])
-        group=report['clusters'][0]
+        self.assertEqual([report['records'][g['representative']]['title'] for g in report['clusters']],['TRICARE next','TRICARE older','TRICARE newest','TRICARE unknown'])
+        group=next(g for g in report['clusters'] if len(g['members'])==2)
+        self.assertEqual(group['first_published'],'2026-12-18T20:00:00+00:00')
+        self.assertEqual(group['representative_published'],'2026-12-19T18:00:00+00:00')
         self.assertEqual(len(group['members']),2)
-        self.assertEqual([c['published'] for c in group['children']],['2026-12-19T21:00:00+00:00','2026-12-19T13:00:00-05:00'])
+        self.assertEqual([c['published'] for c in group['children']],['2026-12-19T13:00:00-05:00','2026-12-18T20:00:00+00:00'])
         identities=[(g['story_id'],g['anchor_key'],g['representative_key'],set(g['members'])) for g in report['clusters']]
         present(report,previous=report)
         self.assertEqual([(g['story_id'],g['anchor_key'],g['representative_key'],set(g['members'])) for g in report['clusters']],identities)
+
+    def test_first_publication_survives_representative_change_and_aging_copies(self):
+        older=row(outlet='Yahoo News',url='https://yahoo.com/older',published='2026-12-18T09:00:00+00:00',sentiment=0)
+        newer=row(outlet='NPR',url='https://npr.org/newer',published='2026-12-19T10:00:00+00:00',sentiment=1)
+        first=quality.analyze([older,newer]);group=first['clusters'][0]
+        self.assertEqual(group['first_published'],older['published'])
+        self.assertEqual(first['records'][group['representative']]['outlet'],'NPR')
+        identities=(group['story_id'],group['anchor_key'],set(group['members']))
+        changed=copy.deepcopy(first)
+        present(changed,previous=first,overrides={group['story_id']:publication_key(older)})
+        self.assertEqual(changed['clusters'][0]['first_published'],older['published'])
+        self.assertEqual((changed['clusters'][0]['story_id'],changed['clusters'][0]['anchor_key'],set(changed['clusters'][0]['members'])),identities)
+        aged=copy.deepcopy(first);aged['clusters'][0]['members']=[1]
+        present(aged,previous=first)
+        self.assertEqual(aged['clusters'][0]['first_published'],older['published'])
+        self.assertEqual(aged['clusters'][0]['representative_key'],publication_key(newer))
 
     def test_ranking_prefers_npr_and_publisher_family_without_origin_claim(self):
         items=[row(outlet='WXYZ-FM',url='https://ct.sendgrid.net/a',text=TEXT*2),row(outlet='NPR',url='https://npr.org/story'),row(outlet='Yahoo News',url='https://yahoo.com/story')]
@@ -211,6 +229,7 @@ class PresentationTests(unittest.TestCase):
                     self.assertEqual(downloaded[0]['title'],soup.select_one('article h3').text)
                     self.assertEqual(downloaded[0]['url'],soup.select_one('article h3 a')['href'])
                     self.assertEqual(float(downloaded[0]['sentiment']),expected_score)
+                    self.assertEqual(downloaded[0]['published'],soup.select_one('article')['data-published'])
                     self.assertEqual(len(downloaded[0]),17)
                     self.assertNotIn(b'Bishop Family Dental',response.data)
                     self.assertNotIn(b'Ritual Recovery',response.data)

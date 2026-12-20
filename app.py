@@ -215,7 +215,8 @@ def tricare_display_csv(attachment=False):
     writer.writeheader()
     for group in report['clusters']:
         row = dict(report['records'][group['representative']])
-        row.update(sentiment=group['display_sentiment'],
+        row.update(published=group.get('first_published') or row.get('published',''),
+                   sentiment=group['display_sentiment'],
                    outlet=row.get('normalized_outlet') or row.get('outlet',''),
                    url=group['preferred_editorial_url'])
         writer.writerow(row)

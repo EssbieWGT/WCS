@@ -98,6 +98,14 @@ def present(report, table=None, previous=None, overrides=None, classifier=None):
                 representative = current
             reason = 'deterministic publisher, retrieval, completeness, outlet and DMA ranking'
         row = rows[representative]
+        dates = [date for i in members if (date := timestamp(rows[i])) is not None]
+        prior_first = timestamp({'published':prior.get('first_published')})
+        if prior_first is not None:
+            dates.append(prior_first)
+        first = min(dates) if dates else None
+        selected_date = timestamp(row)
+        group['first_published'] = first.isoformat() if first else ''
+        group['representative_published'] = selected_date.isoformat() if selected_date else ''
         group.update(representative=representative, representative_key=publication_key(row),
                      representative_reason=reason, headline=row.get('title',''),
                      display_sentiment=row.get('sentiment',''), preferred_editorial_url=display_link(row))
@@ -119,5 +127,5 @@ def present(report, table=None, previous=None, overrides=None, classifier=None):
                                   published=rows[i].get('published') or rows[i].get('date',''),
                                   market=rows[i].get('market',''), url=display_link(rows[i])) for i in members]
         group['children'].sort(key=lambda child:(publication_time(child),child['key']),reverse=True)
-    report['clusters'].sort(key=lambda group:(publication_time(rows[group['representative']]),group['story_id']),reverse=True)
+    report['clusters'].sort(key=lambda group:(publication_time({'published':group['first_published']}),group['story_id']),reverse=True)
     return report

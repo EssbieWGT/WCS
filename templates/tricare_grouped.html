@@ -13,11 +13,11 @@
 <p id="storyStats" style="margin-top:0"></p>
 <div id="previewContainer">
 {% for group in report.clusters %}{% set row = report.records[group.representative] %}
-<article class="preview-card" data-story="{{ group.story_id }}" data-published="{{ row.published }}">
+<article class="preview-card" data-story="{{ group.story_id }}" data-published="{{ group.first_published or row.published }}">
 {% if group.display_sentiment|string in ['1','1.0'] %}<span class="name-tag tag sentiment-positive">Positive</span>{% elif group.display_sentiment|string in ['-1','-1.0'] %}<span class="name-tag tag sentiment-negative">Negative</span>{% elif group.display_sentiment|string in ['0','0.0'] %}<span class="name-tag tag sentiment-neutral">Neutral</span>{% else %}<span class="name-tag tag">Pending</span>{% endif %}
 <div class="preview-content"><div class="preview-text"><p><b>{{ row.normalized_outlet or row.outlet }}</b></p>
 <h3>{% if group.preferred_editorial_url %}<a href="{{ group.preferred_editorial_url }}" target="_blank" rel="noopener noreferrer">{{ row.title }}</a>{% else %}{{ row.title }}{% endif %}</h3>
-<p class="story-description">{{ row.description }}</p><p>Published: <time>{{ row.published }}</time></p>
+<p class="story-description">{{ row.description }}</p><p>First published: <time>{{ group.first_published or row.published }}</time>{% if group.first_published and group.representative_published and group.first_published != group.representative_published %}<br><small>Selected article published: <time>{{ row.published }}</time></small>{% endif %}</p>
 </div><div class="preview-image-container">{% if row.image %}<img src="{{ row.image }}" alt="Article Image" class="preview-image" onerror="this.style.display='none'">{% endif %}</div></div>
 {% if group.members|length > 1 %}<details class="coverage"><summary>{{ group.publication_copies }} online publication{% if group.publication_copies != 1 %}s{% endif %}{% if group.broadcast_clips %} · ~{{ group.estimated_airings }} broadcast airings · {{ group.stations }} stations{% endif %}</summary>
 <div style="max-height:24rem;overflow:auto"><table><thead><tr><th>Outlet</th><th>Published / aired</th><th>Market</th><th>Link</th></tr></thead><tbody>
