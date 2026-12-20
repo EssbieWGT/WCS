@@ -34,6 +34,21 @@ class PresentationTests(unittest.TestCase):
         for outlet in ('dvidshub.net.example.org','DVIDS mentioned by a newspaper','rlxc.plan.io.evil.test'):
             self.assertTrue(quality.relevance(row(outlet=outlet))['retain'])
 
+    def test_groups_and_children_sort_by_publication_time_without_ungrouping(self):
+        newest=row(title='TRICARE newest',outlet='NPR',url='https://npr.org/new',text=TEXT,published='2026-12-19T13:00:00-05:00')
+        copy_row=dict(newest,outlet='Yahoo News',url='https://yahoo.com/copy',published='2026-12-19T21:00:00+00:00')
+        items=[row(title='TRICARE older',url='https://older.test/a',text='echo foxtrot golf hotel '*60,published='2026-12-18T22:00:00+00:00'),
+               row(title='TRICARE unknown',url='https://unknown.test/a',text='india juliet kilo lima '*60,published='invalid'),
+               row(title='TRICARE next',url='https://next.test/a',text='mike november oscar papa '*60,published='2026-12-19T17:30:00+00:00'),copy_row,newest]
+        report=quality.analyze(items)
+        self.assertEqual([report['records'][g['representative']]['title'] for g in report['clusters']],['TRICARE newest','TRICARE next','TRICARE older','TRICARE unknown'])
+        group=report['clusters'][0]
+        self.assertEqual(len(group['members']),2)
+        self.assertEqual([c['published'] for c in group['children']],['2026-12-19T21:00:00+00:00','2026-12-19T13:00:00-05:00'])
+        identities=[(g['story_id'],g['anchor_key'],g['representative_key'],set(g['members'])) for g in report['clusters']]
+        present(report,previous=report)
+        self.assertEqual([(g['story_id'],g['anchor_key'],g['representative_key'],set(g['members'])) for g in report['clusters']],identities)
+
     def test_ranking_prefers_npr_and_publisher_family_without_origin_claim(self):
         items=[row(outlet='WXYZ-FM',url='https://ct.sendgrid.net/a',text=TEXT*2),row(outlet='NPR',url='https://npr.org/story'),row(outlet='Yahoo News',url='https://yahoo.com/story')]
         report=quality.analyze(items)

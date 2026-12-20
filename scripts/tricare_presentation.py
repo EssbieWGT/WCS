@@ -76,6 +76,9 @@ def present(report, table=None, previous=None, overrides=None, classifier=None):
     overrides = overrides or {}
     old = {g['story_id']: g for g in previous.get('clusters',[])}
     rows = report['records']
+    def publication_time(row):
+        published = timestamp(row)
+        return published.timestamp() if published else float('-inf')
     for row in rows:
         row['_display_key'] = publication_key(row)
         row['normalized_outlet'] = row.get('normalized_outlet') or row.get('outlet') or (urlsplit(display_link(row)).hostname if display_link(row) and not restricted_url(display_link(row)) else '') or 'Source unavailable'
@@ -115,4 +118,6 @@ def present(report, table=None, previous=None, overrides=None, classifier=None):
         group['children'] = [dict(key=publication_key(rows[i]), outlet=rows[i].get('normalized_outlet') or rows[i].get('outlet',''),
                                   published=rows[i].get('published') or rows[i].get('date',''),
                                   market=rows[i].get('market',''), url=display_link(rows[i])) for i in members]
+        group['children'].sort(key=lambda child:(publication_time(child),child['key']),reverse=True)
+    report['clusters'].sort(key=lambda group:(publication_time(rows[group['representative']]),group['story_id']),reverse=True)
     return report

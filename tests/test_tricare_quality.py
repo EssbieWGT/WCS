@@ -41,7 +41,7 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(decision['level'],'insufficient_evidence')
 
     def test_added_publisher_blacklist_covers_subdomains_and_cached_work(self):
-        for domain in ('mccareer.org','clearancejobs.com','patch.com','flippingbook.com'):
+        for domain in ('mccareer.org','clearancejobs.com','patch.com','flippingbook.com','indeed.com','hiringcafe.com'):
             for url in ('https://'+domain+'/story','https://news.'+domain+'/story'):
                 candidate=row(url=url)
                 self.assertFalse(quality.relevance(candidate)['retain'])
@@ -57,6 +57,28 @@ class QualityTests(unittest.TestCase):
             self.assertFalse(quality.relevance(row(url='https://ct.sendgrid.net/opaque',outlet=label))['retain'])
         self.assertTrue(quality.relevance(row(title='TRICARE story mentions FlippingBook',outlet='Independent publisher'))['retain'])
         self.assertTrue(quality.relevance(row(outlet='FlippingBook mentioned by publisher'))['retain'])
+
+    def test_job_listings_are_excluded_without_excluding_workforce_reporting(self):
+        listings=[
+            row(title='Psychiatrist at Defense Health Agency',url='https://www.marithealth.com/jobs/123'),
+            row(title='TRICARE Data Architect',url='https://careers.example.org/careers/123'),
+            row(title='Defense Health Agency analyst',text='Job description: support TRICARE. Minimum qualifications: experience. Employment type: full time.'),
+            row(content_type='JobPosting'),
+            row(title='Now hiring TRICARE analysts',text='Apply online to submit your resume.')]
+        for sample in listings:
+            self.assertEqual(quality.relevance(sample)['reason'],'job_posting')
+            self.assertFalse(quality.relevance(sample)['retain'])
+            with patch('ollama.Client') as client:
+                self.assertFalse(quality.review_result(sample,sample.copy()))
+            client.assert_not_called()
+        for sample in (
+            row(title='Defense Health Care: DOD Can Strengthen Tools to Support Civilian Personnel Hiring and Retention',url='https://www.gao.gov/products/gao-27-108107'),
+            row(title='DHA workforce shortages affect access to care'),
+            row(title='TRICARE enrollment guidance',text='Apply online for coverage during enrollment.'),
+            row(title='TRICARE beneficiary news',url='https://posts.careerengine.us/p/article')):
+            self.assertFalse(quality.job_posting_evidence(sample))
+        for label in ('Indeed','HiringCafe','Hiring Cafe'):
+            self.assertFalse(quality.relevance(row(url='https://ct.sendgrid.net/opaque',outlet=label))['retain'])
 
     def test_primary_extraction_excludes_surrounding_entity(self):
         html = '<nav>TRICARE news</nav><h1>City budget</h1><article><p>' + TEXT + '</p><aside>Defense Health Agency</aside><div class="related-stories">Military Health System</div></article>'

@@ -25,7 +25,7 @@ ENTITY = re.compile(r'\b(?:tricare|defense health agency|military health system)
 BLOCK = re.compile(r'access denied|restricted access|automated bots|verify you are human|'
                    r'captcha|subscribe to read|enable javascript|request blocked', re.I)
 ERROR_PAGE = re.compile(r"hmm.*can.t reach this page|sorry[, ]+something went wrong|this page isn.t working|page not found",re.I)
-DENIED_DOMAINS = ('dvidshub.net', 'rlxc.plan.io', 'mccareer.org', 'clearancejobs.com', 'patch.com', 'flippingbook.com')
+DENIED_DOMAINS = ('dvidshub.net', 'rlxc.plan.io', 'mccareer.org', 'clearancejobs.com', 'patch.com', 'flippingbook.com', 'indeed.com', 'hiringcafe.com')
 AGGREGATORS = ('yahoo.com', 'msn.com', 'newsbreak.com')
 
 
@@ -83,6 +83,9 @@ def relevance(row):
     blocked = publisher_blacklist_evidence(row)
     if blocked:
         return dict(level='irrelevant', retain=False, reason='blocked_domain', evidence=blocked)
+    job = job_posting_evidence(row)
+    if job:
+        return dict(level='incidental',retain=False,reason='job_posting',evidence=job)
     commercial = deterministic(row)
     if commercial:
         return dict(level='incidental', retain=False, reason=commercial[0], evidence=commercial[1])
@@ -206,6 +209,32 @@ def similarity(a, b, sa=None, sb=None):
                                                   kind='segment' if segment else 'syndication')
 
 
+def job_posting_evidence(row):
+    title = normalized(row.get('title'))
+    text = normalized(row.get('text') or row.get('description') or row.get('summary'))
+    kind = normalized(row.get('content_type') or row.get('item_type'))
+    if kind in ('jobposting','job posting','job listing','job advertisement'):
+        return 'Explicit job-posting metadata'
+    for field in ('original_url','url','link'):
+        url = row.get(field) or ''
+        try:
+            if re.match(r'^/(?:[a-z]{2}/)?(?:jobs?|careers?|vacancies|requisitions)/[^/]+',urlsplit(url).path,re.I):
+                return 'Individual job or career listing URL'
+        except (TypeError,ValueError):
+            pass
+    # Keep reporting about staffing policy, hiring freezes and workforce oversight.
+    if re.search(r'\b(?:hiring and retention|hiring freeze|layoffs?|workforce (?:shortages?|policy|oversight|report|study)|staffing shortages|jobs report|job market|labor market|recruitment policy)\b',title):
+        return ''
+    fields = (r'\bjob description\b',r'\b(?:minimum|required) qualifications\b',
+              r'\b(?:job responsibilities|essential duties)\b',r'\bemployment type\b',
+              r'\b(?:position|job) type\b',r'\b(?:salary|pay) range\b',r'\b(?:job|requisition) id\b')
+    if sum(bool(re.search(pattern,text)) for pattern in fields) >= 2:
+        return 'Multiple job-listing fields in the supplied text'
+    if re.search(r'\b(?:now hiring|job openings?|job postings?|job listings?|job opportunities|career opportunities)\b',title) and re.search(r'\b(?:apply now|apply online|submit (?:your )?(?:resume|application))\b',text):
+        return 'Recruitment headline with an application instruction'
+    return ''
+
+
 def publisher_blacklist_evidence(row):
     for field in ('original_url','url','link','publisher_url','preferred_editorial_url'):
         if domain_is(row.get(field,''), DENIED_DOMAINS):
@@ -213,7 +242,7 @@ def publisher_blacklist_evidence(row):
     # Only exact domain-shaped publisher labels; never inspect titles or opaque URL tokens.
     for field in ('outlet','publisher','publisher_domain'):
         label = str(row.get(field,'')).strip().lower().rstrip('.')
-        if label == 'flippingbook':
+        if label in ('flippingbook','indeed','hiringcafe','hiring cafe'):
             return field + ': ' + label
         if re.fullmatch(r'[a-z0-9.-]+', label) and domain_is('https://'+label,DENIED_DOMAINS):
             return field + ': ' + label
@@ -410,7 +439,7 @@ def review_result(original, result):
     cfg = config()
     row = dict(original, **result)
     blocked = publisher_blacklist_evidence(row)
-    if blocked or deterministic(row):
+    if blocked or job_posting_evidence(row) or deterministic(row):
         result['relevance_level'] = 'irrelevant' if blocked else 'incidental'
         return False
     cache = configured_cache()
