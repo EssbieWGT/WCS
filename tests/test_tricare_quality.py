@@ -101,6 +101,38 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(len(report['clusters']),2)
         self.assertEqual(len(report['records']),3)
 
+    def test_previous_singletons_join_directly_matching_full_article(self):
+        from tricare_presentation import publication_key
+        words=TEXT.split()
+        article=row(outlet='NPR',url='https://npr.org/full',published='2026-12-18T04:00:00+00:00',sentiment=0)
+        clips=[row(title='TRICARE coverage segment '+str(i),authors='',outlet=station,media_type='radio',url='https://ct.sendgrid.net/'+str(i),text=' '.join(words[i*70:i*70+150]),published='2026-12-18T00:41:00+00:00',sentiment=0) for i,station in enumerate(('WAAA-FM','WBBB-FM','WCCC-FM'))]
+        items=[article]+clips
+        previous=dict(records=items,clusters=[dict(anchor_key=publication_key(item),story_id='old-'+str(i),representative_key=publication_key(item),representative=i,members=[i],display_sentiment=0) for i,item in enumerate(items)])
+        with patch('ollama.Client') as client:
+            result=quality.analyze(items,previous=previous)
+        client.assert_not_called()
+        self.assertEqual(len(result['clusters']),1)
+        group=result['clusters'][0]
+        self.assertEqual(group['story_id'],'old-0')
+        self.assertEqual(set(group['members']),set(range(4)))
+        self.assertEqual(result['records'][group['representative']]['outlet'],'NPR')
+        self.assertEqual(group['first_published'],clips[0]['published'])
+        again=quality.analyze(items,previous=result)
+        self.assertEqual(again['clusters'][0]['story_id'],group['story_id'])
+        self.assertEqual(set(again['clusters'][0]['members']),set(group['members']))
+        # A full article arriving after clips must also absorb their prior singleton anchors.
+        clips_previous=dict(records=clips,clusters=[dict(anchor_key=publication_key(item),story_id='clip-'+str(i),representative_key=publication_key(item),representative=i,members=[i],display_sentiment=0) for i,item in enumerate(clips)])
+        self.assertEqual(len(quality.analyze(items,previous=clips_previous)['clusters']),1)
+
+    def test_shared_clip_does_not_bridge_two_distinct_full_articles(self):
+        shared=TEXT
+        a=row(title='TRICARE report A',authors='Reporter A',url='https://a.test/story',text=shared+' '+('alpha bravo charlie delta '*200))
+        b=row(title='TRICARE report B',authors='Reporter B',url='https://b.test/story',text=shared+' '+('echo foxtrot golf hotel '*200))
+        clip=row(title='TRICARE quoted segment',authors='',outlet='WAAA-FM',media_type='radio',url='https://ct.sendgrid.net/clip',text=' '.join(TEXT.split()[:100]))
+        result=quality.analyze([a,b,clip])
+        self.assertEqual(len(result['clusters']),3)
+        self.assertTrue(any(x.get('reason')=='multiple plausible anchors' for x in result['uncertain_matches']))
+
     def test_clips_and_rebroadcasts_remain_distinct_records(self):
         clips=[row(outlet='KABC-FM',published=t,text=' '.join(TEXT.split()[20:120])) for t in
                ('2026-12-18T10:00:00+00:00','2026-12-18T10:02:00+00:00','2026-12-18T12:00:00+00:00')]

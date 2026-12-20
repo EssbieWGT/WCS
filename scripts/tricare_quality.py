@@ -256,13 +256,12 @@ def cluster(rows, previous=None):
     order = sorted(range(len(rows)), key=lambda i: (broadcast(rows[i]), -len(rows[i].get('text', ''))))
     from tricare_presentation import publication_key
     old_anchors = {g.get('anchor_key') for g in (previous or {}).get('clusters',[])}
-    order.sort(key=lambda i: publication_key(rows[i]) not in old_anchors)
+    # A prior singleton may gain a directly matching full article on a later pass.
+    # Keep old anchors preferred within web/broadcast classes, but reconsider every row.
+    order.sort(key=lambda i:(broadcast(rows[i]),publication_key(rows[i]) not in old_anchors,-len(rows[i].get('text',''))))
     sets = [shingles(r) for r in rows]
-    seeded = {i for i in order if publication_key(rows[i]) in old_anchors}
-    groups = [dict(representative=i,members=[i],evidence=[]) for i in order if i in seeded]
+    groups = []
     for i in order:
-        if i in seeded:
-            continue
         matches, hints = [], []
         for group in groups:
             anchor = group['representative']
