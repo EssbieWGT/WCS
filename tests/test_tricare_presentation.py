@@ -27,11 +27,11 @@ class PresentationTests(unittest.TestCase):
         self.app=app
 
     def test_publisher_labels_reconcile_without_tracking_resolution(self):
-        for outlet in ('dvidshub.net','WWW.DVIDSHUB.NET','x.dvidshub.net','rlxc.plan.io','sub.rlxc.plan.io'):
+        for outlet in ('rlxc.plan.io','sub.rlxc.plan.io'):
             decision=quality.relevance(row(url='https://ct.sendgrid.net/opaque',outlet=outlet))
             self.assertFalse(decision['retain'])
             self.assertTrue(decision['evidence'].startswith('outlet:'))
-        for outlet in ('dvidshub.net.example.org','DVIDS mentioned by a newspaper','rlxc.plan.io.evil.test'):
+        for outlet in ('dvidshub.net','WWW.DVIDSHUB.NET','x.dvidshub.net','dvidshub.net.example.org','DVIDS mentioned by a newspaper','rlxc.plan.io.evil.test'):
             self.assertTrue(quality.relevance(row(outlet=outlet))['retain'])
 
     def test_groups_and_children_sort_by_publication_time_without_ungrouping(self):

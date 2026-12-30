@@ -32,9 +32,9 @@ class QualityTests(unittest.TestCase):
         self.addCleanup(config.stop)
 
     def test_domain_boundaries_and_uncertain_recall(self):
-        for url in ('https://dvidshub.net/a','https://x.dvidshub.net/a','https://rlxc.plan.io/x'):
+        for url in ('https://rlxc.plan.io/x','https://sub.rlxc.plan.io/x'):
             self.assertFalse(quality.relevance(row(url=url))['retain'])
-        for url in ('https://dvidshub.net.evil.test/a','https://example.test/dvidshub.net'):
+        for url in ('https://dvidshub.net/a','https://www.dvidshub.net/a','https://x.dvidshub.net/a','https://dvidshub.net.evil.test/a','https://example.test/dvidshub.net'):
             self.assertTrue(quality.relevance(row(url=url))['retain'])
         decision = quality.relevance(row(title='Unclear item',text='Access denied. Automated bots are blocked.',description='Potential coverage issue'))
         self.assertTrue(decision['retain'])
@@ -148,7 +148,7 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(result['image'],'')
 
     def test_discoveries_and_exclusions_preserved_and_cache_reuses_sentiment(self):
-        incoming=[row(name='Google Alerts – TRICARE'),row(name='Google Alerts – DHA'),row(url='https://dvidshub.net/x')]
+        incoming=[row(name='Google Alerts – TRICARE'),row(name='Google Alerts – DHA'),row(url='https://rlxc.plan.io/x')]
         self.assertEqual(len(quality.preflight(incoming)),2)
         cache=quality.configured_cache()
         self.addCleanup(cache.close)
